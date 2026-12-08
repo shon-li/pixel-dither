@@ -2,6 +2,8 @@
 
 A browser tool that turns pictures into pixelated, dithered art. Pick a pixel size, a dithering method and a palette, and see the result live.
 
+**Try it: https://shon.li/pixel-dither/**
+
 ![Pixel Dither: blue-noise dithering with a 16-colour palette, compared with the original](docs/screenshot.jpg)
 
 Everything runs in your browser. Images are never uploaded anywhere.
@@ -40,7 +42,7 @@ To build a static site you can host anywhere:
 npm run build
 ```
 
-The result is in `dist/`.
+The result is in `dist/`. Every push to `main` is tested, built and published to GitHub Pages by [.github/workflows/pages.yml](.github/workflows/pages.yml).
 
 | Command | What it does |
 |---|---|

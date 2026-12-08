@@ -55,14 +55,38 @@ body {
 
 /* ---------- Control panel ---------- */
 
+/* Like DialKit's own demo: the panel is a card of fixed height that scrolls inside
+   itself, so the sticky title stays tucked under the card's rounded top edge and the
+   controls fade out at the bottom instead of being cut off. */
 .panel {
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   padding: 12px 0 12px 12px;
   background: var(--bg);
 }
 
+.dk-sidebar,
+.dk-sidebar .dialkit-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
 .dk-sidebar .dialkit-panel-inner {
+  flex: 0 1 auto;
+  min-height: 0;
   width: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* DialKit 2.2 pins the title with a solid band behind it; in the demo the title
+   simply scrolls away with the controls, clipped by the card's rounded edge. */
+.dialkit-root.dk-sidebar .dialkit-panel-inner > .dialkit-folder-root > .dialkit-panel-header {
+  position: static;
+}
+.dialkit-root.dk-sidebar .dialkit-panel-inner > .dialkit-folder-root > .dialkit-panel-header::before {
+  content: none;
 }
 
 /* Our wrappers around DialKit controls should not add space of their own. */
@@ -173,6 +197,7 @@ body {
 }
 
 .status {
+  flex: none;
   margin: 10px 4px 0;
   color: var(--muted);
   font-size: 12px;
@@ -273,6 +298,10 @@ body {
   }
   .panel {
     padding: 12px;
+  }
+  /* On a phone the page scrolls as a whole, so the card shows at full length. */
+  .dk-sidebar .dialkit-panel-inner {
+    overflow: visible;
   }
   .stage {
     min-height: 60vh;
