@@ -82,13 +82,14 @@ src/
     dither/        error diffusion, kernels, threshold maps, Bayer, blue noise
   worker.ts        runs the pipeline off the main thread, PNG export, batch zip
   main.ts          page controls
-  ui/              settings and the sample picture
+  ui/              control panel (DialKit), settings and the sample picture
 tests/             Vitest tests for the core
 scripts/           blue-noise texture generator
 ```
 
 ## Credits
 
+- Controls: [DialKit](https://www.dialkit.dev) (MIT).
 - Blue noise: R. Ulichney, *The void-and-cluster method for dither array generation* (1993).
 - Colour-palette ordered dithering: Thomas Knoll's pattern dithering algorithm.
 - OKLab colour space: Björn Ottosson.

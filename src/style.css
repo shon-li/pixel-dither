@@ -1,12 +1,11 @@
+/* Page colours. The control panel itself is styled by DialKit (dialkit/vanilla/styles.css);
+   the extras we add inside it use DialKit's --dial-* variables so they match its theme. */
 :root {
-  --bg: #f4f4f2;
-  --panel: #ffffff;
-  --stage: #e6e6e3;
+  --bg: #ececea;
+  --stage: #e3e3e0;
   --text: #1d1d1b;
   --muted: #6b6b66;
-  --border: #dcdcd7;
   --accent: #3b5bdb;
-  --accent-text: #ffffff;
   --checker-a: #e9e9e6;
   --checker-b: #dcdcd8;
   color-scheme: light;
@@ -14,16 +13,13 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #161615;
-    --panel: #1f1f1d;
-    --stage: #121211;
+    --bg: #161616;
+    --stage: #111111;
     --text: #ececea;
     --muted: #9a9a94;
-    --border: #33332f;
-    --accent: #7c96ff;
-    --accent-text: #0d0d0c;
-    --checker-a: #1b1b1a;
-    --checker-b: #232321;
+    --accent: #8ea2ff;
+    --checker-a: #171717;
+    --checker-b: #1d1d1d;
     color-scheme: dark;
   }
 }
@@ -43,71 +39,8 @@ body {
 
 .app {
   display: grid;
-  grid-template-columns: 300px 1fr;
+  grid-template-columns: 316px 1fr;
   height: 100vh;
-}
-
-.panel {
-  background: var(--panel);
-  border-right: 1px solid var(--border);
-  overflow-y: auto;
-  padding: 16px;
-}
-
-.brand h1 {
-  font-size: 18px;
-  margin: 0 0 12px;
-}
-
-section {
-  border-top: 1px solid var(--border);
-  margin-top: 16px;
-  padding-top: 12px;
-}
-
-h2 {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin: 0 0 8px;
-}
-
-.row {
-  display: flex;
-  align-items: center;
-}
-.gap {
-  gap: 8px;
-}
-.between {
-  justify-content: space-between;
-}
-
-.field {
-  display: block;
-  margin-bottom: 10px;
-}
-.field > span {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 4px;
-}
-.field output {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-.field input[type='range'],
-.field select {
-  width: 100%;
-}
-
-.check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
 }
 
 [hidden],
@@ -116,54 +49,137 @@ h2 {
 }
 
 .is-disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   pointer-events: none;
 }
 
-select,
-button {
-  font: inherit;
-  color: var(--text);
+/* ---------- Control panel ---------- */
+
+.panel {
+  overflow-y: auto;
+  padding: 12px 0 12px 12px;
   background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px 10px;
-}
-button {
-  cursor: pointer;
-}
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-button.primary {
-  background: var(--accent);
-  color: var(--accent-text);
-  border-color: var(--accent);
-}
-button.wide {
-  width: 100%;
-}
-button.link {
-  border: 0;
-  background: none;
-  padding: 0;
-  color: var(--accent);
-  font-size: 12px;
-  text-transform: none;
-  letter-spacing: 0;
 }
 
-input[type='range'] {
+.dk-sidebar .dialkit-panel-inner {
+  width: 100%;
+}
+
+/* Our wrappers around DialKit controls should not add space of their own. */
+.dk-slot:empty {
+  display: none;
+}
+
+/* A label on the left with DialKit's segmented buttons on the right, sized like its other rows. */
+.dk-labelled {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--dial-row-height);
+  padding: 0 4px 0 10px;
+  border-radius: var(--dial-radius);
+  background: var(--dial-surface);
+}
+.dk-row-label {
+  font-size: 13px;
+  color: var(--dial-text-label);
+}
+
+/* Hex colour editor, sized and coloured like DialKit's rows. */
+.dk-field {
+  padding: 8px 10px 10px;
+  border-radius: var(--dial-radius);
+  background: var(--dial-surface);
+}
+.dk-field-head {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--dial-text-label);
+}
+.dk-field-head span:last-child {
+  color: var(--dial-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.dk-field textarea {
+  display: block;
+  width: 100%;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--dial-text-primary);
+  background: var(--dial-surface-subtle);
+  border: 1px solid var(--dial-border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  resize: vertical;
+}
+.dk-field textarea:focus {
+  outline: none;
+  border-color: var(--dial-focus-ring);
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+.swatches:empty {
+  display: none;
+}
+.swatches span {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--dial-border-hover);
+}
+
+.dk-sidebar .hint {
+  margin: 6px 2px 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--dial-text-tertiary);
+}
+.dk-sidebar .dk-slot > .hint {
+  margin: 0 2px;
+}
+.hint:empty {
+  display: none;
+}
+.dk-sidebar .hint.warn {
+  color: #f08c5a;
+}
+
+/* The download button stands out from DialKit's neutral buttons. */
+.dk-primary button {
+  background: var(--accent);
+  color: #fff;
+}
+.dk-primary button:hover {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+
+.batch progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-top: 2px;
   accent-color: var(--accent);
+}
+.batch-row .hint {
+  display: block;
 }
 
 .status {
-  margin-top: 16px;
+  margin: 10px 4px 0;
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- Image stage ---------- */
 
 .stage {
   position: relative;
@@ -242,63 +258,6 @@ input[type='range'] {
   left: 8px;
 }
 
-.field-label {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 4px;
-}
-.field-label output {
-  color: var(--muted);
-}
-textarea {
-  width: 100%;
-  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px 8px;
-  resize: vertical;
-}
-.swatches {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
-  margin-top: 6px;
-}
-.swatches span {
-  width: 16px;
-  height: 16px;
-  border-radius: 3px;
-  box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.4);
-}
-.hint {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-button.small {
-  margin-top: 8px;
-  padding: 4px 8px;
-  font-size: 12px;
-}
-.batch {
-  margin-top: 8px;
-}
-.batch progress {
-  width: 100%;
-  accent-color: var(--accent);
-}
-section > .hint:first-of-type {
-  margin: 0 0 8px;
-}
-.hint:empty {
-  display: none;
-}
-.hint.warn {
-  color: #d9480f;
-}
-
 .empty {
   margin: auto;
   color: var(--muted);
@@ -313,8 +272,7 @@ section > .hint:first-of-type {
     height: auto;
   }
   .panel {
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
+    padding: 12px;
   }
   .stage {
     min-height: 60vh;

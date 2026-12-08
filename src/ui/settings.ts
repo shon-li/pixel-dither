@@ -23,7 +23,7 @@ export interface Settings {
   adaptiveColors: number;
   brightness: number; // −100 … 100
   contrast: number; // −100 … 100
-  gamma: number; // −100 … 100, log scale: gamma = 4^(v/100), i.e. 0.25 … 4
+  gamma: number; // 0.25 … 4, 1 = unchanged
   saturation: number; // 0 … 200 (%)
   zoom: 'fit' | '1' | '2' | '4';
   compare: boolean;
@@ -45,7 +45,7 @@ export const DEFAULT_SETTINGS: Settings = {
   customPalette: '#1a1c2c #5d275d #b13e53 #ef7d57 #ffcd75 #a7f070 #38b764 #257179 #29366f #3b5dc9 #41a6f6 #73eff7 #f4f4f4 #94b0c2 #566c86 #333c57',
   brightness: 0,
   contrast: 0,
-  gamma: 0,
+  gamma: 1,
   saturation: 100,
   zoom: 'fit',
   compare: false,
@@ -61,8 +61,6 @@ export function colorListText(s: Settings): string {
   return findPreset(s.palette)?.colors ?? s.customPalette;
 }
 
-/** Gamma slider position → gamma value (log scale, 0 = 1.00). */
-export const gammaValue = (v: number): number => Math.pow(4, v / 100);
 
 function paletteSpec(s: Settings): PaletteSpec {
   const p = s.palette;
@@ -86,19 +84,31 @@ export function toParams(s: Settings): DitherParams {
     adjust: {
       brightness: s.brightness / 100,
       contrast: s.contrast / 100,
-      gamma: gammaValue(s.gamma),
+      gamma: s.gamma,
       saturation: s.saturation / 100,
     },
   };
 }
 
-const STORAGE_KEY = 'pixel-dither:settings:v2';
+const STORAGE_KEY = 'pixel-dither:settings:v3';
+/** v2 stored gamma as a log-scale slider position (−100 … 100, gamma = 4^(v/100)). */
+const STORAGE_KEY_V2 = 'pixel-dither:settings:v2';
+
+function readStored(): Partial<Settings> | null {
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if (raw) return JSON.parse(raw) as Partial<Settings>;
+  const old = localStorage.getItem(STORAGE_KEY_V2);
+  if (!old) return null;
+  const s = JSON.parse(old) as Partial<Settings>;
+  if (typeof s.gamma === 'number') s.gamma = Math.round(Math.pow(4, s.gamma / 100) * 20) / 20;
+  return s;
+}
 
 export function loadSettings(): Settings {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const s = { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) };
+    const stored = readStored();
+    if (stored) {
+      const s = { ...DEFAULT_SETTINGS, ...stored };
       // A preset that no longer exists falls back to the custom palette.
       if (s.palette.startsWith(PRESET_PREFIX) && !findPreset(s.palette)) s.palette = 'custom';
       return s;
