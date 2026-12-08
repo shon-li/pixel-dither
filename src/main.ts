@@ -2,7 +2,8 @@ import { KERNELS } from './core/dither/kernels.ts';
 import { MAX_CUSTOM_COLORS, formatHexPalette, parseHexPalette, parsePaletteText } from './core/palette.ts';
 import { PRESET_PREFIX, findPreset } from './core/presets.ts';
 import type { FromWorker, ToWorker } from './protocol.ts';
-import { buildPanel } from './ui/panel.ts';
+import type { Rgb8 } from './core/quantize.ts';
+import { createPanel } from './ui/panel.ts';
 import { makeSampleImage } from './ui/sample.ts';
 import { DEFAULT_SETTINGS, MAX_LEVELS, colorListText, isColorList, loadSettings, saveSettings, toParams, type Settings } from './ui/settings.ts';
 
@@ -28,47 +29,48 @@ const batchFiles = $<HTMLInputElement>('batch-files');
 
 // ---------- Control panel ----------
 
-const panel = buildPanel($('panel'), settings, {
-  changed(key, viewOnly) {
-    if (key === 'palette') {
-      // A new palette may change the levels limit and what the colour box shows.
-      clampLevels();
-      panel.sync();
-      customInput.value = colorListText(settings);
-      updateCustomPalettePreview();
+const statusEl = $<HTMLElement>('status');
+const noteEl = $<HTMLElement>('note');
+const batchBar = $<HTMLProgressElement>('batch-bar');
+
+const panel = createPanel(settings, {
+  changed(keys) {
+    if (keys.includes('palette')) clampLevels();
+    batchNote = null;
+    onSettingsChanged(!keys.every((k) => VIEW_ONLY.has(k)));
+  },
+  action(a) {
+    switch (a) {
+      case 'open':
+        return fileInput.click();
+      case 'sample':
+        return loadImageData(makeSampleImage(), 'sample');
+      case 'loadPaletteFile':
+        return paletteFile.click();
+      case 'copyToCustom':
+        return copyAdaptive();
+      case 'resetAdjustments':
+        settings.brightness = DEFAULT_SETTINGS.brightness;
+        settings.contrast = DEFAULT_SETTINGS.contrast;
+        settings.gamma = DEFAULT_SETTINGS.gamma;
+        settings.saturation = DEFAULT_SETTINGS.saturation;
+        panel.sync();
+        return onSettingsChanged();
+      case 'download':
+        return startDownload();
+      case 'batch':
+        if (batchWorker) {
+          endBatch();
+          batchNote = { text: 'Batch cancelled.', warn: false };
+          return updateNote();
+        }
+        return batchFiles.click();
     }
-    onSettingsChanged(!viewOnly);
   },
-  open: () => fileInput.click(),
-  sample: () => loadImageData(makeSampleImage(), 'sample'),
-  loadPaletteFile: () => paletteFile.click(),
-  copyAdaptive,
-  resetAdjustments() {
-    settings.brightness = DEFAULT_SETTINGS.brightness;
-    settings.contrast = DEFAULT_SETTINGS.contrast;
-    settings.gamma = DEFAULT_SETTINGS.gamma;
-    settings.saturation = DEFAULT_SETTINGS.saturation;
-    syncControls();
-    onSettingsChanged();
-  },
-  batch: () => batchFiles.click(),
-  cancelBatch() {
-    endBatch();
-    batchResult.textContent = 'Batch cancelled.';
-    batchResult.classList.remove('warn');
-  },
-  download: startDownload,
+  openChange: () => requestAnimationFrame(() => updatePanelSpace()),
 });
 
-// Elements the panel created.
-const statusEl = $<HTMLElement>('status');
-const customInput = $<HTMLTextAreaElement>('customPalette');
-const batchProgress = $<HTMLElement>('batch-progress');
-const batchBar = $<HTMLProgressElement>('batch-bar');
-const batchText = $<HTMLElement>('batch-text');
-const batchResult = $<HTMLElement>('batch-result');
-const batchSlot = $<HTMLElement>('batch-slot');
-const batchCancelSlot = $<HTMLElement>('batch-cancel-slot');
+const VIEW_ONLY = new Set<keyof Settings>(['zoom', 'compare']);
 
 /** Keep the levels setting within what the current palette allows. */
 function clampLevels(): void {
@@ -77,73 +79,56 @@ function clampLevels(): void {
   if (settings.levels > max) settings.levels = max;
 }
 
-function syncControls(): void {
-  clampLevels();
-  panel.sync();
-  customInput.value = colorListText(settings);
-  updateVisibility();
-  updateCustomPalettePreview();
+// Keep the picture clear of the floating panel while it is open (on wide screens).
+const panelBox = () => panel.element.querySelector<HTMLElement>('.dialkit-panel-inner');
+// Uses layout sizes, not the on-screen box: DialKit animates opening and closing with transforms.
+const PANEL_INSET = 16; // DialKit places the panel 16px from the window's corner.
+function updatePanelSpace(): void {
+  const box = panelBox();
+  const open = !!box && box.dataset.collapsed !== 'true' && window.innerWidth > 720;
+  stage.style.setProperty('--panel-space', open ? `${box.offsetWidth + PANEL_INSET}px` : '0px');
+  layout();
 }
+new ResizeObserver(() => updatePanelSpace()).observe(document.body);
+const watchPanel = () => {
+  const box = panelBox();
+  if (!box) return requestAnimationFrame(watchPanel);
+  new ResizeObserver(() => updatePanelSpace()).observe(box);
+  new MutationObserver(() => updatePanelSpace()).observe(box, { attributes: true, attributeFilter: ['data-collapsed'] });
+};
+watchPanel();
 
-function updateVisibility(): void {
-  const listHas = (list: string | undefined, v: string) => (list ?? '').split(/\s+/).includes(v);
-  document.querySelectorAll<HTMLElement>('[data-method]').forEach((el) => {
-    el.classList.toggle('is-hidden', !listHas(el.dataset.method, settings.method));
-  });
-  const paletteGroup = settings.palette.startsWith(PRESET_PREFIX) ? 'preset' : settings.palette;
-  document.querySelectorAll<HTMLElement>('[data-palette]').forEach((el) => {
-    el.classList.toggle('is-hidden', !listHas(el.dataset.palette, paletteGroup));
-  });
-  const color = settings.palette === 'rgb' || settings.palette === 'adaptive' || isColorList(settings.palette);
-  document.querySelectorAll<HTMLElement>('[data-needs]').forEach((el) => {
-    const ok = el.dataset.needs === 'color' ? color : settings.palette === 'rgb';
-    el.classList.toggle('is-disabled', !ok);
-    el.title = ok ? '' : el.dataset.needs === 'color' ? 'Has no effect with a grayscale palette' : 'Only for the RGB levels palette';
-  });
-  frame.classList.toggle('comparing', settings.compare);
-}
+// ---------- Messages under the picture ----------
 
-function updateCustomPalettePreview(): void {
+/** A batch message, shown until the settings next change. */
+let batchNote: { text: string; warn: boolean } | null = null;
+
+/** Hints about the current colour list: problems with it, or who made the preset. */
+function paletteNote(): { text: string; warn: boolean } | null {
+  if (!isColorList(settings.palette)) return null;
   const { colors, invalid } = parseHexPalette(colorListText(settings));
-  const preset = findPreset(settings.palette);
-  $<HTMLElement>('preset-credit').textContent = preset?.credit ?? '';
-  $<HTMLElement>('swatches').replaceChildren(...colors.slice(0, MAX_CUSTOM_COLORS).map(swatch));
-  $<HTMLElement>('custom-count').textContent = `${Math.min(colors.length, MAX_CUSTOM_COLORS)} colours`;
-  const msg = $<HTMLElement>('custom-msg');
   const problems: string[] = [];
   if (!colors.length) problems.push('No valid colours — using black and white.');
   if (invalid.length) problems.push(`Ignored: ${invalid.slice(0, 4).join(', ')}${invalid.length > 4 ? '…' : ''}`);
-  if (colors.length > MAX_CUSTOM_COLORS) problems.push(`Only the first ${MAX_CUSTOM_COLORS} are used.`);
-  msg.textContent =
-    problems.join(' ') ||
-    (preset ? 'Edit the colours to make your own custom palette from this one.' : 'Separate with spaces, commas or new lines.');
-  msg.classList.toggle('warn', problems.length > 0);
+  if (colors.length > MAX_CUSTOM_COLORS) problems.push(`Only the first ${MAX_CUSTOM_COLORS} colours are used.`);
+  if (problems.length) return { text: problems.join(' '), warn: true };
+  const credit = findPreset(settings.palette)?.credit;
+  return credit ? { text: `Palette: ${credit}`, warn: false } : null;
 }
 
-function swatch([r, g, b]: [number, number, number]): HTMLSpanElement {
-  const s = document.createElement('span');
-  s.style.background = `rgb(${r} ${g} ${b})`;
-  s.title = formatHexPalette([[r, g, b]]);
-  return s;
+function updateNote(): void {
+  const note = batchNote ?? paletteNote();
+  noteEl.textContent = note?.text ?? '';
+  noteEl.classList.toggle('warn', !!note?.warn);
 }
 
 function onSettingsChanged(rerender = true): void {
-  updateVisibility();
+  frame.classList.toggle('comparing', settings.compare);
+  updateNote();
   saveSettings(settings);
   if (rerender) requestRender();
   else layout();
 }
-
-customInput.addEventListener('input', () => {
-  settings.customPalette = customInput.value;
-  // Editing a preset turns it into a custom palette, starting from the preset's colours.
-  if (settings.palette !== 'custom') {
-    settings.palette = 'custom';
-    panel.sync();
-  }
-  updateCustomPalettePreview();
-  onSettingsChanged();
-});
 
 // Load a palette file (.gpl, .hex, Paint.NET .txt) into the custom palette.
 paletteFile.addEventListener('change', async () => {
@@ -152,28 +137,25 @@ paletteFile.addEventListener('change', async () => {
   if (!f) return;
   const { colors } = parsePaletteText(await f.text());
   if (!colors.length) {
-    const msg = $<HTMLElement>('custom-msg');
-    msg.textContent = `No colours found in “${f.name}”.`;
-    msg.classList.add('warn');
+    noteEl.textContent = `No colours found in “${f.name}”.`;
+    noteEl.classList.add('warn');
     return;
   }
   settings.palette = 'custom';
   settings.customPalette = formatHexPalette(colors);
-  syncControls();
+  panel.sync();
   onSettingsChanged();
 });
 
 // ---------- Adaptive palette ----------
 
-let adaptiveColors: [number, number, number][] = [];
-panel.setAdaptiveCopyEnabled(false);
+let adaptiveColors: Rgb8[] = [];
 
 function showAdaptiveColors(flat: Uint8Array | null): void {
   if (!flat) return;
   adaptiveColors = [];
   for (let i = 0; i < flat.length; i += 3) adaptiveColors.push([flat[i], flat[i + 1], flat[i + 2]]);
-  $<HTMLElement>('adaptive-swatches').replaceChildren(...adaptiveColors.map(swatch));
-  panel.setAdaptiveCopyEnabled(adaptiveColors.length > 0);
+  panel.setAdaptiveColors(adaptiveColors);
 }
 
 // Keep the colours picked for this image as an editable custom palette.
@@ -181,7 +163,7 @@ function copyAdaptive(): void {
   if (!adaptiveColors.length) return;
   settings.customPalette = formatHexPalette(adaptiveColors);
   settings.palette = 'custom';
-  syncControls();
+  panel.sync();
   onSettingsChanged();
 }
 
@@ -251,7 +233,6 @@ function finishRender(): void {
 
 function resetDownloadButton(): void {
   exporting = false;
-  panel.setDownload('Download PNG', source !== null);
 }
 
 worker.onmessage = (e: MessageEvent<FromWorker>) => {
@@ -268,7 +249,6 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
         showAdaptiveColors(settings.palette === 'adaptive' ? msg.colors : null);
         frame.hidden = false;
         empty.hidden = true;
-        if (!exporting) resetDownloadButton();
         layout();
         statusEl.textContent = `${source.width}×${source.height} → ${msg.width}×${msg.height} · ${msg.ms.toFixed(0)} ms`;
       }
@@ -278,6 +258,7 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
     case 'exported': {
       if (msg.id !== exportId) break;
       resetDownloadButton();
+      statusEl.textContent = `Saved ${exportName()}`;
       const url = URL.createObjectURL(msg.blob);
       const a = document.createElement('a');
       a.href = url;
@@ -298,8 +279,9 @@ function layout(): void {
   if (!source || !rendered) return;
   let scale: number;
   if (settings.zoom === 'fit') {
-    const availW = Math.max(1, stage.clientWidth - 32);
-    const availH = Math.max(1, stage.clientHeight - 32);
+    const cs = getComputedStyle(stage);
+    const availW = Math.max(1, stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+    const availH = Math.max(1, stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom));
     scale = Math.min(availW / source.width, availH / source.height);
   } else {
     scale = Number(settings.zoom);
@@ -368,7 +350,7 @@ fileInput.addEventListener('change', () => {
 });
 
 window.addEventListener('paste', (e) => {
-  if (e.target === customInput) return;
+  if (e.target instanceof Node && panel.element.contains(e.target)) return;
   const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.type.startsWith('image/'));
   const f = item?.getAsFile();
   if (f) void loadBlob(f, 'pasted');
@@ -403,27 +385,27 @@ let batchWorker: Worker | null = null;
 function endBatch(): void {
   batchWorker?.terminate();
   batchWorker = null;
-  batchProgress.hidden = true;
-  batchCancelSlot.hidden = true;
-  batchSlot.classList.remove('is-disabled');
+  batchBar.hidden = true;
+  panel.setBatchRunning(false);
 }
 
 function startBatch(files: File[]): void {
   if (!files.length || batchWorker) return;
   batchWorker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-  batchSlot.classList.add('is-disabled');
-  batchProgress.hidden = false;
-  batchCancelSlot.hidden = false;
+  panel.setBatchRunning(true);
+  batchBar.hidden = false;
   batchBar.value = 0;
-  batchResult.textContent = '';
-  batchResult.classList.remove('warn');
-  batchText.textContent = `Starting ${files.length} images…`;
+  const showBatch = (text: string, warn = false) => {
+    batchNote = { text, warn };
+    updateNote();
+  };
+  showBatch(`Starting ${files.length} images…`);
   const names = files.map((f) => outputName(f.name));
   batchWorker.onmessage = (e: MessageEvent<FromWorker>) => {
     const msg = e.data;
     if (msg.type === 'batchProgress') {
       batchBar.value = msg.done / msg.total;
-      batchText.textContent = msg.current ? `${msg.done + 1} of ${msg.total}: ${msg.current}` : 'Making the zip…';
+      showBatch(msg.current ? `Batch ${msg.done + 1} of ${msg.total}: ${msg.current}` : 'Making the zip…');
     } else if (msg.type === 'batchDone') {
       endBatch();
       const url = URL.createObjectURL(msg.blob);
@@ -432,14 +414,14 @@ function startBatch(files: File[]): void {
       a.download = `pixel-dither-${msg.count}-images.zip`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
-      batchResult.textContent =
-        `Done: ${msg.count} of ${files.length} images.` +
-        (msg.failed.length ? ` Couldn't read: ${msg.failed.slice(0, 3).join(', ')}${msg.failed.length > 3 ? '…' : ''}` : '');
-      batchResult.classList.toggle('warn', msg.failed.length > 0);
+      showBatch(
+        `Batch done: ${msg.count} of ${files.length} images.` +
+          (msg.failed.length ? ` Couldn't read: ${msg.failed.slice(0, 3).join(', ')}${msg.failed.length > 3 ? '…' : ''}` : ''),
+        msg.failed.length > 0,
+      );
     } else if (msg.type === 'error') {
       endBatch();
-      batchResult.textContent = `Batch failed: ${msg.message}`;
-      batchResult.classList.add('warn');
+      showBatch(`Batch failed: ${msg.message}`, true);
     }
   };
   batchWorker.postMessage({ type: 'batch', id: 1, files, names, params: toParams(settings) } satisfies ToWorker);
@@ -452,11 +434,17 @@ batchFiles.addEventListener('change', () => {
 });
 
 function startDownload(): void {
-  if (!source || exporting) return;
+  if (!source) {
+    statusEl.textContent = 'Open an image first.';
+    return;
+  }
+  if (exporting) return;
   exporting = true;
   exportId = ++seq;
-  panel.setDownload('Preparing…', false);
+  statusEl.textContent = 'Preparing the PNG…';
   send({ type: 'export', id: exportId, params: toParams(settings) });
 }
 
-syncControls();
+clampLevels();
+panel.sync();
+onSettingsChanged(false);

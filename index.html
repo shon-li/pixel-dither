@@ -8,15 +8,13 @@
   </head>
   <body>
     <div class="app">
-      <!-- Filled with DialKit controls by src/ui/panel.ts -->
-      <aside class="panel" id="panel" aria-label="Controls"></aside>
       <input id="file" type="file" accept="image/*" hidden />
       <input id="palette-file" type="file" accept=".gpl,.hex,.txt,text/plain" hidden />
       <input id="batch-files" type="file" accept="image/*" multiple hidden />
 
       <main id="stage" class="stage">
         <div id="empty" class="empty">
-          <p><strong>Drop an image here</strong>, paste one, or use <em>Open image…</em></p>
+          <p><strong>Drop an image here</strong>, paste one, or use <em>Open Image…</em> in the panel</p>
         </div>
         <div id="frame" class="frame" hidden>
           <canvas id="orig"></canvas>
@@ -27,6 +25,12 @@
           </div>
         </div>
       </main>
+      <!-- The DialKit control panel floats over the page; see src/ui/panel.ts. -->
+      <div class="hud" aria-live="polite">
+        <p id="status" class="status">No image loaded.</p>
+        <p id="note" class="note"></p>
+        <progress id="batch-bar" max="1" value="0" hidden></progress>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

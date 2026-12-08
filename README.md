@@ -34,7 +34,7 @@ npm install
 npm run dev
 ```
 
-Then open the address it prints (usually http://localhost:5173). Drop an image on the page, paste one, use **Open image…**, or click **Sample** for a built-in test picture.
+Then open the address it prints (usually http://localhost:5173). Drop an image on the page, paste one, or use **Open Image…** in the control panel (top right). **Sample Picture** loads a built-in test picture.
 
 To build a static site you can host anywhere:
 
