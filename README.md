@@ -19,7 +19,7 @@ Everything runs in your browser. Images are never uploaded anywhere.
   - Your own hex colours, or a palette file (`.gpl`, `.hex`, Paint.NET `.txt`)
   - 18 built-in presets: retro hardware (CGA, EGA, VGA, Commodore 64, ZX Spectrum, green LCD), pixel-art palettes, monochrome and print styles
   - An **adaptive** palette of 2–64 colours picked from the image itself
-- **Wallpapers:** pick an output size (4K, 5K, 1440p, MacBook and iPhone screens, this screen, or any width × height) and get a pixel-perfect PNG of exactly that size. The picture is scaled to fill the screen and centred, and the app tells you which block sizes divide the screen exactly.
+- **Wallpapers:** pick an output size (4K, 5K, 1440p, MacBook and iPhone screens, this screen, or any width × height) and get a pixel-perfect PNG of exactly that size. **Fill** covers the screen; **Fit** shows the whole picture, with bars in the palette's darkest or lightest colour. Scale the picture up, drag it (or use the arrow keys) to choose where it sits, and pick an **Exact Fit** pixel size so whole blocks fill the screen with nothing trimmed. View it at 1× to see it one screen pixel per pixel.
 - **Adjustments:** brightness, contrast, gamma and saturation.
 - **Compare** the result with the original using a draggable split view.
 - **Export** a full-size PNG, or **batch** process several images into one zip.

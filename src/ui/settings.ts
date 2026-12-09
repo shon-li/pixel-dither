@@ -25,12 +25,22 @@ export interface Settings {
   contrast: number; // −100 … 100
   gamma: number; // 0.25 … 4, 1 = unchanged
   saturation: number; // 0 … 200 (%)
-  zoom: 'fit' | '1' | '2' | '4';
+  /** 'fit' fits the window; '1' and '2' show 1 or 2 screen pixels per picture pixel. */
+  zoom: 'fit' | '1' | '2';
   compare: boolean;
   /** 'image' keeps the picture's size; 'custom' uses outputWidth × outputHeight; else a screen preset id. */
   outputSize: string;
   outputWidth: number;
   outputHeight: number;
+  /** With a fixed output size: fill it (cropping) or fit the whole picture in (with bars). */
+  outputFit: 'fill' | 'fit';
+  /** Enlarges the picture beyond the fill or fit size, 1 … 4. */
+  outputScale: number;
+  /** Where the picture sits, 0 … 1 on each axis (0.5 = centred); set by dragging it. */
+  outputAlignX: number;
+  outputAlignY: number;
+  /** Bar colour for Fit: the palette's darkest or lightest colour. */
+  outputBars: 'dark' | 'light';
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -56,6 +66,11 @@ export const DEFAULT_SETTINGS: Settings = {
   outputSize: 'image',
   outputWidth: 3840,
   outputHeight: 2160,
+  outputFit: 'fill',
+  outputScale: 1,
+  outputAlignX: 0.5,
+  outputAlignY: 0.5,
+  outputBars: 'dark',
 };
 
 /** Output sizes are limited to what browsers can safely hold in a canvas. */
@@ -128,6 +143,20 @@ function paletteSpec(s: Settings): PaletteSpec {
   return { kind: 'custom', colors: parseHexPalette(colorListText(s)).colors };
 }
 
+/** The output size with the picture's framing, or null to keep the picture's size. */
+export function outputParams(s: Settings): DitherParams['output'] {
+  const size = resolveOutput(s);
+  if (!size) return null;
+  return {
+    ...size,
+    fit: s.outputFit,
+    scale: s.outputScale,
+    alignX: s.outputAlignX,
+    alignY: s.outputAlignY,
+    bars: s.outputBars,
+  };
+}
+
 export function toParams(s: Settings): DitherParams {
   return {
     pixelSize: s.pixelSize,
@@ -140,7 +169,7 @@ export function toParams(s: Settings): DitherParams {
     perChannel: s.perChannel,
     palette: paletteSpec(s),
     linearLight: s.linearLight,
-    output: resolveOutput(s),
+    output: outputParams(s),
     adjust: {
       brightness: s.brightness / 100,
       contrast: s.contrast / 100,
@@ -174,6 +203,7 @@ export function loadSettings(): Settings {
       if (s.outputSize !== 'image' && s.outputSize !== 'custom' && s.outputSize !== 'screen' && !SCREEN_PRESETS.some((p) => p.id === s.outputSize)) {
         s.outputSize = 'image';
       }
+      if (s.zoom !== 'fit' && s.zoom !== '1' && s.zoom !== '2') s.zoom = s.zoom === '4' ? '2' : 'fit';
       return s;
     }
   } catch {

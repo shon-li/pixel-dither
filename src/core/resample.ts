@@ -133,11 +133,27 @@ export function areaResample(src: RgbaImage, rect: Rect, cols: number, rows: num
   return out;
 }
 
+/** How the picture sits in a fixed output size. */
+export interface FramingOptions {
+  /** 'fill' covers the output, cropping the picture; 'fit' shows all of it, with bars. */
+  fit?: 'fill' | 'fit';
+  /** Enlarges the picture beyond the fill or fit size (1 = no change). */
+  scale?: number;
+  /**
+   * Where the picture sits, 0 … 1 on each axis: 0 aligns its left (top) edge with the
+   * output's, 1 its right (bottom) edge, 0.5 centres it. When the picture is larger than
+   * the output this picks which part is kept; when smaller, where it sits between the bars.
+   */
+  alignX?: number;
+  alignY?: number;
+}
+
 /**
  * How a picture is fitted to a fixed output size (a wallpaper) made of N×N blocks.
- * The picture is scaled to cover the output and centred, cropping what sticks out.
  * When N doesn't divide the output size, the block grid is a little larger than the
- * output and the leftover is trimmed evenly from opposite edges.
+ * output and the leftover is trimmed evenly from opposite edges. Where the picture
+ * doesn't reach the edges (Fit), the blocks outside it are bars, and the picture's
+ * edges are snapped to whole blocks so every block is either picture or bar.
  */
 export interface Framing {
   /** Output size in pixels. */
@@ -149,24 +165,74 @@ export interface Framing {
   /** Pixels trimmed from the left and top of the block grid. */
   offsetX: number;
   offsetY: number;
-  /** The part of the source that the whole block grid covers. */
+  /** The blocks the picture covers; any others are bars. */
+  pic: { col: number; row: number; cols: number; rows: number };
+  /** The part of the source those picture blocks are made from (may reach past its edges, which repeat). */
   crop: Rect;
+  /** The scaled picture's place in the output, in output pixels, before snapping to blocks. */
+  picture: Rect;
 }
 
-export function wallpaperFraming(srcW: number, srcH: number, width: number, height: number, pixelSize: number): Framing {
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+export function wallpaperFraming(
+  srcW: number,
+  srcH: number,
+  width: number,
+  height: number,
+  pixelSize: number,
+  options: FramingOptions = {},
+): Framing {
   const n = Math.max(1, Math.floor(pixelSize));
   const cols = Math.ceil(width / n);
   const rows = Math.ceil(height / n);
   const offsetX = Math.floor((cols * n - width) / 2);
   const offsetY = Math.floor((rows * n - height) / 2);
-  const s = Math.max(width / srcW, height / srcH); // source pixels → output pixels
-  const crop = {
-    x: srcW / 2 - (width / 2 + offsetX) / s,
-    y: srcH / 2 - (height / 2 + offsetY) / s,
-    w: (cols * n) / s,
-    h: (rows * n) / s,
+  const cover = Math.max(width / srcW, height / srcH);
+  const contain = Math.min(width / srcW, height / srcH);
+  // Source pixels → output pixels.
+  const s = (options.fit === 'fit' ? contain : cover) * Math.max(1, options.scale ?? 1);
+  const pw = srcW * s;
+  const ph = srcH * s;
+  const left = (width - pw) * clamp(options.alignX ?? 0.5, 0, 1);
+  const top = (height - ph) * clamp(options.alignY ?? 0.5, 0, 1);
+
+  // Along one axis: the blocks the picture covers, and the source span they are made from.
+  const axis = (pos: number, size: number, offset: number, count: number) => {
+    const a = pos + offset; // picture edges in block-grid pixels
+    const b = pos + size + offset;
+    let c0 = a <= 0 ? 0 : Math.round(a / n);
+    let c1 = b >= count * n ? count : Math.round(b / n);
+    c0 = clamp(c0, 0, count - 1);
+    c1 = clamp(c1, c0 + 1, count);
+    return { c0, len: c1 - c0, src: (c0 * n - a) / s, srcLen: ((c1 - c0) * n) / s };
   };
-  return { width, height, cols, rows, offsetX, offsetY, crop };
+  const x = axis(left, pw, offsetX, cols);
+  const y = axis(top, ph, offsetY, rows);
+  return {
+    width,
+    height,
+    cols,
+    rows,
+    offsetX,
+    offsetY,
+    pic: { col: x.c0, row: y.c0, cols: x.len, rows: y.len },
+    crop: { x: x.src, y: y.src, w: x.srcLen, h: y.srcLen },
+    picture: { x: left, y: top, w: pw, h: ph },
+  };
+}
+
+/** Place a dithered picture into a block grid of `cols` × `rows`, filling the rest with `bar` (packed RGBA). */
+export function placeOnBars(pic: RgbaImage, f: Framing, bar: number): RgbaImage {
+  if (f.pic.cols === f.cols && f.pic.rows === f.rows) return pic;
+  const out = createRgbaImage(f.cols, f.rows);
+  const d = new Uint32Array(out.data.buffer);
+  d.fill(bar);
+  const s = new Uint32Array(pic.data.buffer, pic.data.byteOffset, pic.width * pic.height);
+  for (let y = 0; y < pic.height; y++) {
+    d.set(s.subarray(y * pic.width, (y + 1) * pic.width), (f.pic.row + y) * f.cols + f.pic.col);
+  }
+  return out;
 }
 
 /**

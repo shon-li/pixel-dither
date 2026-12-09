@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { U8_TO_LINEAR } from '../src/core/color.ts';
-import { areaResample, boxDownscale, nearestUpscale, wallpaperFraming } from '../src/core/resample.ts';
+import { areaResample, boxDownscale, nearestUpscale, placeOnBars, wallpaperFraming } from '../src/core/resample.ts';
 import { rgbaFrom } from './helpers.ts';
 
 describe('boxDownscale', () => {
@@ -105,5 +105,53 @@ describe('wallpaperFraming', () => {
     expect(f.crop.h).toBeGreaterThan(899);
     expect(f.crop.w).toBeLessThan(500);
     expect(f.crop.x + f.crop.w / 2).toBeCloseTo(800, 0);
+  });
+
+  it('Fill covers every block with the picture', () => {
+    const f = wallpaperFraming(960, 640, 3840, 2160, 8);
+    expect(f.pic).toEqual({ col: 0, row: 0, cols: 480, rows: 270 });
+  });
+
+  it('Fit shows the whole picture between bars, snapped to whole blocks', () => {
+    // 960×640 at ×3.375 is 3240×2160: 300 px bars left and right, 75 blocks of 4 px each.
+    const f = wallpaperFraming(960, 640, 3840, 2160, 4, { fit: 'fit' });
+    expect(f.pic).toEqual({ col: 75, row: 0, cols: 810, rows: 540 });
+    expect(f.crop.x).toBeCloseTo(0);
+    expect(f.crop.w).toBeCloseTo(960);
+    expect(f.crop.h).toBeCloseTo(640);
+  });
+
+  it('Fit can place the picture against one edge', () => {
+    const f = wallpaperFraming(960, 640, 3840, 2160, 4, { fit: 'fit', alignX: 0 });
+    expect(f.pic.col).toBe(0);
+    const g = wallpaperFraming(960, 640, 3840, 2160, 4, { fit: 'fit', alignX: 1 });
+    expect(g.pic.col + g.pic.cols).toBe(960);
+  });
+
+  it('alignment picks which part of a cropped picture is kept', () => {
+    // Fill crops 100 source rows of 640: alignY 0 keeps the top, 1 the bottom.
+    expect(wallpaperFraming(960, 640, 3840, 2160, 8, { alignY: 0 }).crop.y).toBeCloseTo(0);
+    expect(wallpaperFraming(960, 640, 3840, 2160, 8, { alignY: 1 }).crop.y).toBeCloseTo(100);
+  });
+
+  it('scale enlarges the picture and crops more of it', () => {
+    const f = wallpaperFraming(960, 640, 3840, 2160, 8, { scale: 2 });
+    expect(f.crop.w).toBeCloseTo(480);
+    expect(f.crop.h).toBeCloseTo(270);
+    expect(f.crop.x + f.crop.w / 2).toBeCloseTo(480);
+    expect(f.crop.y + f.crop.h / 2).toBeCloseTo(320);
+  });
+
+  it('placeOnBars puts the picture in its blocks and fills the rest', () => {
+    const f = wallpaperFraming(30, 10, 60, 30, 3, { fit: 'fit' }); // 60×20 picture, 5 px bars → 2 blocks each
+    expect(f.pic).toEqual({ col: 0, row: 2, cols: 20, rows: 6 });
+    const pic = rgbaFrom(20, 6, () => [200, 100, 50]);
+    const out = placeOnBars(pic, f, 0xff000000);
+    const px = new Uint32Array(out.data.buffer);
+    expect(out.width).toBe(20);
+    expect(out.height).toBe(10);
+    expect(px[0]).toBe(0xff000000);
+    expect(px[2 * 20 + 5]).toBe(new Uint32Array(pic.data.buffer)[0]);
+    expect(px[9 * 20 + 19]).toBe(0xff000000);
   });
 });

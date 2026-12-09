@@ -21,7 +21,6 @@ export type FromWorker =
       colors: Uint8Array | null;
       /** How the picture was fitted to a fixed output size, or null. */
       framing: Framing | null;
-      ms: number;
     }
   | { type: 'exported'; id: number; blob: Blob }
   | { type: 'batchProgress'; id: number; done: number; total: number; current: string }

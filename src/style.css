@@ -48,13 +48,31 @@ body {
 
 /* ---------- Control panel (DialKit) ---------- */
 
-/* No panel header (title, close button, saved versions): the first section, "Pixel Dither",
-   acts as the title and folds like the others. The panel itself stays open. */
-.dialkit-root .dialkit-panel-inner:not([data-collapsed='true']) > .dialkit-folder-root > .dialkit-panel-header {
-  display: none;
+/* No saved versions: hide DialKit's versions and copy row under the title. */
+.dialkit-root .dialkit-panel-toolbar {
+  display: none !important;
 }
-.dialkit-root .dialkit-panel-inner:not([data-collapsed='true']) {
-  padding-top: 10px;
+
+/* The title scrolls away with the controls instead of staying pinned, and leads
+   straight into the first controls. */
+.dialkit-root .dialkit-panel-inner:not([data-collapsed='true']) > .dialkit-folder-root > .dialkit-panel-header {
+  /* Not sticky, but still positioned: the close button is placed against this row. */
+  position: relative;
+  margin-bottom: 4px;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.dialkit-root .dialkit-panel-inner:not([data-collapsed='true']) > .dialkit-folder-root > .dialkit-panel-header::before {
+  content: none;
+}
+/* Centre the close button over the section arrows below it (16 px icon, 20 px arrow box). */
+.dialkit-root .dialkit-panel-inner:not([data-collapsed='true']) > .dialkit-folder-root > .dialkit-panel-header .dialkit-panel-icon {
+  right: 2px;
+}
+
+/* Menus shown as a row of buttons instead (see SEGMENTED in panel.ts). */
+.dialkit-root .pd-replaced {
+  display: none;
 }
 
 /* ---------- Messages ---------- */
@@ -159,6 +177,18 @@ body {
 .divider:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+/* A wallpaper's picture can be dragged to choose where it sits. */
+.frame.movable {
+  cursor: grab;
+  touch-action: none;
+}
+.frame.movable.moving {
+  cursor: grabbing;
+}
+.frame:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 .frame.comparing {
   cursor: ew-resize;

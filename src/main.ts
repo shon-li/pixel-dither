@@ -10,7 +10,6 @@ import {
   DEFAULT_SETTINGS,
   MAX_LEVELS,
   colorListText,
-  exactBlockSizes,
   isColorList,
   loadSettings,
   resolveOutput,
@@ -57,6 +56,12 @@ const panel = createPanel(settings, {
         return fileInput.click();
       case 'sample':
         return loadImageData(makeSampleImage(), 'sample');
+      case 'resetFraming':
+        settings.outputScale = DEFAULT_SETTINGS.outputScale;
+        settings.outputAlignX = DEFAULT_SETTINGS.outputAlignX;
+        settings.outputAlignY = DEFAULT_SETTINGS.outputAlignY;
+        panel.sync();
+        return onSettingsChanged();
       case 'loadPaletteFile':
         return paletteFile.click();
       case 'copyToCustom':
@@ -79,7 +84,12 @@ const panel = createPanel(settings, {
         return batchFiles.click();
     }
   },
-  openChange: () => requestAnimationFrame(() => updatePanelSpace()),
+  openChange() {
+    requestAnimationFrame(() => updatePanelSpace());
+    // DialKit animates the panel's size; measure again once that has finished.
+    const animations = panelBox()?.getAnimations() ?? [];
+    void Promise.allSettled(animations.map((x) => x.finished)).then(() => updatePanelSpace());
+  },
   notice(text) {
     inputNote = text ? { text, warn: true } : null;
     updateNote();
@@ -145,14 +155,17 @@ function wallpaperNotes(): Note[] {
   if (w % n === 0 && h % n === 0) {
     notes.push({ text: `${n} px blocks fit ${w}×${h} exactly (${w / n}×${h / n} blocks).`, warn: false });
   } else {
-    const exact = exactBlockSizes(w, h, 16);
     notes.push({
-      text: `${n} px blocks don't divide ${w}×${h} evenly, so the edge blocks are trimmed. Exact fits: ${exact.join(', ')} px.`,
+      text: `${n} px blocks don't divide ${w}×${h} evenly, so the edge blocks are trimmed. Pick an Exact Fit to avoid that.`,
       warn: false,
     });
   }
-  if (source && Math.max(w / source.width, h / source.height) > n) {
-    notes.push({ text: 'The picture has fewer pixels than there are blocks, so it will look soft.', warn: true });
+  if (source) {
+    const fill = Math.max(w / source.width, h / source.height);
+    const fit = Math.min(w / source.width, h / source.height);
+    const scale = (settings.outputFit === 'fit' ? fit : fill) * settings.outputScale;
+    if (scale > n) notes.push({ text: 'The picture has fewer pixels than there are blocks, so it will look soft.', warn: true });
+    if (canMove()) notes.push({ text: 'Drag the picture to choose where it sits.', warn: false });
   }
   return notes;
 }
@@ -172,6 +185,7 @@ function updateNote(): void {
 
 function onSettingsChanged(rerender = true): void {
   frame.classList.toggle('comparing', settings.compare);
+  updateMoveCursor();
   updateNote();
   saveSettings(settings);
   if (rerender) requestRender();
@@ -299,10 +313,12 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
         frame.hidden = false;
         empty.hidden = true;
         layout();
+        updateMoveCursor();
+        updateNote();
         const f = msg.framing;
         statusEl.textContent = f
-          ? `${source.width}×${source.height} → ${f.cols}×${f.rows} blocks → ${f.width}×${f.height} · ${msg.ms.toFixed(0)} ms`
-          : `${source.width}×${source.height} → ${msg.width}×${msg.height} · ${msg.ms.toFixed(0)} ms`;
+          ? `${source.width}×${source.height} → ${f.cols}×${f.rows} blocks → ${f.width}×${f.height}`
+          : `${source.width}×${source.height} → ${msg.width}×${msg.height}`;
       }
       finishRender();
       break;
@@ -339,8 +355,10 @@ function layout(): void {
     const availH = Math.max(1, stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom));
     scale = Math.min(availW / outW, availH / outH);
   } else {
-    scale = Number(settings.zoom);
+    // 1× is one screen pixel per picture pixel (real pixels, not CSS pixels).
+    scale = Number(settings.zoom) / (window.devicePixelRatio || 1);
   }
+  layoutScale = scale;
   const n = rendered.pixelSize;
   const px = (v: number) => `${v}px`;
   frame.style.width = px(outW * scale);
@@ -349,15 +367,17 @@ function layout(): void {
   // the frame crops it, as the export does.
   view.style.width = px(rendered.width * n * scale);
   view.style.height = px(rendered.height * n * scale);
-  view.style.left = px(f ? -f.offsetX * scale : 0);
-  view.style.top = px(f ? -f.offsetY * scale : 0);
+  // While the picture is dragged, slide the last render along until the next one arrives.
+  const shift = dragShift(f);
+  view.style.left = px(f ? (shift.x - f.offsetX) * scale : 0);
+  view.style.top = px(f ? (shift.y - f.offsetY) * scale : 0);
   if (f) {
-    // Place the original so the part the grid was made from lines up with it.
-    const k = (f.cols * n * scale) / f.crop.w;
+    // Place the original so the part the picture blocks were made from lines up with them.
+    const k = (f.pic.cols * n * scale) / f.crop.w;
     orig.style.width = px(source.width * k);
     orig.style.height = px(source.height * k);
-    orig.style.left = px(-f.crop.x * k - f.offsetX * scale);
-    orig.style.top = px(-f.crop.y * k - f.offsetY * scale);
+    orig.style.left = px((f.pic.col * n - f.offsetX + shift.x) * scale - f.crop.x * k);
+    orig.style.top = px((f.pic.row * n - f.offsetY + shift.y) * scale - f.crop.y * k);
   } else {
     orig.style.width = frame.style.width;
     orig.style.height = frame.style.height;
@@ -366,6 +386,88 @@ function layout(): void {
 }
 
 new ResizeObserver(() => layout()).observe(stage);
+
+// ---------- Framing a wallpaper: drag the picture ----------
+
+/** Screen pixels per output pixel in the last layout. */
+let layoutScale = 1;
+
+/** Where the picture would sit (output pixels) with the current alignment, using the last render's sizes. */
+function pictureAt(f: Framing): { x: number; y: number } {
+  return { x: (f.width - f.picture.w) * settings.outputAlignX, y: (f.height - f.picture.h) * settings.outputAlignY };
+}
+
+/** How far the picture has been dragged since the last render, in output pixels. */
+function dragShift(f: Framing | null): { x: number; y: number } {
+  if (!f) return { x: 0, y: 0 };
+  const at = pictureAt(f);
+  return { x: at.x - f.picture.x, y: at.y - f.picture.y };
+}
+
+/** Whether the picture can be moved: a fixed output size it doesn't exactly match. */
+function canMove(): boolean {
+  const f = rendered?.framing;
+  return !!f && resolveOutput(settings) !== null && (Math.abs(f.width - f.picture.w) > 0.5 || Math.abs(f.height - f.picture.h) > 0.5);
+}
+
+/** Move the picture by (dx, dy) output pixels from where alignment (ax, ay) puts it. */
+function movePicture(ax: number, ay: number, dx: number, dy: number): void {
+  const f = rendered?.framing;
+  if (!f) return;
+  const align = (a: number, d: number, room: number) => (Math.abs(room) < 0.5 ? a : Math.max(0, Math.min(1, a + d / room)));
+  const nx = align(ax, dx, f.width - f.picture.w);
+  const ny = align(ay, dy, f.height - f.picture.h);
+  if (nx === settings.outputAlignX && ny === settings.outputAlignY) return;
+  settings.outputAlignX = nx;
+  settings.outputAlignY = ny;
+  layout();
+  requestRender();
+}
+
+/** After moving: save, and let the panel offer Re-centre. */
+function settleMove(): void {
+  saveSettings(settings);
+  panel.sync();
+  updateNote();
+}
+
+function updateMoveCursor(): void {
+  const movable = canMove() && !settings.compare;
+  frame.classList.toggle('movable', movable);
+  frame.tabIndex = movable ? 0 : -1;
+  frame.setAttribute('aria-label', movable ? 'Picture position: drag, or use the arrow keys' : '');
+}
+
+frame.addEventListener('pointerdown', (e) => {
+  if (settings.compare || !canMove() || e.button !== 0) return;
+  e.preventDefault();
+  frame.setPointerCapture(e.pointerId);
+  frame.classList.add('moving');
+  const start = { x: e.clientX, y: e.clientY, ax: settings.outputAlignX, ay: settings.outputAlignY };
+  const move = (ev: PointerEvent) =>
+    movePicture(start.ax, start.ay, (ev.clientX - start.x) / layoutScale, (ev.clientY - start.y) / layoutScale);
+  const up = () => {
+    frame.classList.remove('moving');
+    frame.removeEventListener('pointermove', move);
+    frame.removeEventListener('pointerup', up);
+    frame.removeEventListener('pointercancel', up);
+    settleMove();
+  };
+  frame.addEventListener('pointermove', move);
+  frame.addEventListener('pointerup', up);
+  frame.addEventListener('pointercancel', up);
+});
+
+// Arrow keys move the picture by one block (Shift: ten).
+frame.addEventListener('keydown', (e) => {
+  if (e.target !== frame || settings.compare || !canMove()) return;
+  const step = settings.pixelSize * (e.shiftKey ? 10 : 1);
+  const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+  if (!d) return;
+  e.preventDefault();
+  movePicture(settings.outputAlignX, settings.outputAlignY, d[0], d[1]);
+  settleMove();
+});
 
 // ---------- Loading ----------
 

@@ -124,5 +124,26 @@ describe('pipeline', () => {
       expect(small.framing).toMatchObject({ cols: 10, rows: 10, offsetX: 1, offsetY: 1 });
       expect(Array.from(cache.renderFull(p).data)).toEqual(Array.from(runPipeline(src, p).data));
     });
+
+    it('Fit adds bars in the palette\'s darkest or lightest colour', () => {
+      // 50×30 fitted to 80×80: 80×48 picture, 16 px bars top and bottom = 4 blocks of 4.
+      const palette = { kind: 'custom' as const, colors: [[20, 30, 40], [250, 240, 230], [200, 0, 0]] as [number, number, number][] };
+      for (const [bars, rgb] of [['dark', [20, 30, 40]], ['light', [250, 240, 230]]] as const) {
+        const out = runPipeline(src, params({ palette, output: { width: 80, height: 80, fit: 'fit', bars } }));
+        expect(out.width).toBe(80);
+        expect(out.height).toBe(80);
+        for (const y of [0, 15, 64, 79]) expect(Array.from(out.data.slice(y * 320, y * 320 + 3))).toEqual(rgb);
+        expectBlocks(out, 4, 0, 0);
+      }
+    });
+
+    it('cache follows the framing (position and scale)', () => {
+      const cache = new PipelineCache();
+      cache.setSource(src);
+      const a = params({ output: { width: 40, height: 40, alignX: 0 } });
+      const b = params({ output: { width: 40, height: 40, alignX: 1, scale: 1.5 } });
+      cache.renderSmall(a);
+      expect(Array.from(cache.renderFull(b).data)).toEqual(Array.from(runPipeline(src, b).data));
+    });
   });
 });

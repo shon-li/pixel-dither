@@ -2,7 +2,7 @@
 // one floating root, and one panel declared as a config object whose keys become labels.
 // Our Settings stay the source of truth. When the method or palette changes which controls
 // apply, the config is rebuilt from the settings and DialKit redraws the panel.
-import { createDialKit, createDialRoot, type DialConfig, type DialValue } from 'dialkit/vanilla';
+import { createDialKit, createDialRoot, mountSegmentedControl, type DialConfig, type DialValue } from 'dialkit/vanilla';
 import 'dialkit/vanilla/styles.css';
 import { KERNELS } from '../core/dither/kernels.ts';
 import { formatHexPalette, parseHexPalette } from '../core/palette.ts';
@@ -14,13 +14,22 @@ import {
   OUTPUT_MIN,
   SCREEN_PRESETS,
   colorListText,
+  exactBlockSizes,
   isColorList,
   resolveOutput,
   thisScreen,
   type Settings,
 } from './settings.ts';
 
-export type PanelAction = 'open' | 'sample' | 'loadPaletteFile' | 'copyToCustom' | 'resetAdjustments' | 'download' | 'batch';
+export type PanelAction =
+  | 'open'
+  | 'sample'
+  | 'resetFraming'
+  | 'loadPaletteFile'
+  | 'copyToCustom'
+  | 'resetAdjustments'
+  | 'download'
+  | 'batch';
 
 export interface PanelHandlers {
   /** These settings were changed from the panel (already written to `settings`). */
@@ -49,8 +58,11 @@ const MAX_SWATCHES = 64;
 
 /** Panel paths that map one-to-one onto a setting. */
 const BINDINGS: Record<string, keyof Settings> = {
-  'pixelDither.pixelSize': 'pixelSize',
+  pixelSize: 'pixelSize',
   'output.size': 'outputSize',
+  'output.framing': 'outputFit',
+  'output.scale': 'outputScale',
+  'output.bars': 'outputBars',
   'dither.method': 'method',
   'dither.kernel': 'kernel',
   'dither.matrix': 'bayerSize',
@@ -70,6 +82,9 @@ const BINDINGS: Record<string, keyof Settings> = {
   'view.compare': 'compare',
 };
 const HEX_PATH = 'palette.hexColours';
+/** Block sizes that divide a fixed output size exactly; picking one sets the pixel size. */
+const EXACT_PATH = 'exactFit';
+const NOT_EXACT = 'none';
 const WIDTH_PATH = 'output.width';
 const HEIGHT_PATH = 'output.height';
 /** Text boxes: never overwritten while the user is typing in the panel. */
@@ -78,14 +93,22 @@ const SWATCH_PREFIX = 'palette.swatches.';
 const swatchKey = (i: number) => `colour ${i + 1}`;
 
 const ACTIONS: Record<string, PanelAction> = {
-  'pixelDither.open': 'open',
-  'pixelDither.sample': 'sample',
+  open: 'open',
+  sample: 'sample',
+  'output.recentre': 'resetFraming',
   'palette.loadPaletteFile': 'loadPaletteFile',
   'palette.copyToCustom': 'copyToCustom',
   'adjust.reset': 'resetAdjustments',
   'export.download': 'download',
   'export.batch': 'batch',
 };
+
+/**
+ * Choices shown as a row of buttons (DialKit's segmented control, as its toggles use)
+ * instead of a menu. They stay select controls in the config, so values flow as usual;
+ * the menu row is hidden and the buttons drive it. Keyed by the control's label.
+ */
+const SEGMENTED: Record<string, string> = { Zoom: 'view.zoom', Framing: 'output.framing' };
 
 const hex = ([r, g, b]: Rgb8) => formatHexPalette([[r, g, b]]);
 const select = (value: string, options: { value: string; label: string }[]) => ({ type: 'select' as const, options, default: value });
@@ -125,6 +148,14 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
   /** The output size to show: the fixed size, else the picture's size (if one is loaded). */
   const shownSize = () => resolveOutput(settings) ?? sourceSize;
 
+  /** For a fixed output size: the exact-fit block sizes, and which one is in use (or NOT_EXACT). */
+  const exactFit = () => {
+    const out = resolveOutput(settings);
+    if (!out) return null;
+    const sizes = exactBlockSizes(out.width, out.height, 16);
+    return { out, sizes, value: sizes.includes(settings.pixelSize) ? String(settings.pixelSize) : NOT_EXACT };
+  };
+
   /** The colours the swatches show for the current palette. */
   const swatchColors = (): Rgb8[] => {
     if (settings.palette === 'adaptive') return adaptive;
@@ -161,7 +192,7 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     dither.linearLight = s.linearLight;
 
     const palette: DialConfig = {
-      _collapsed: collapsed('Palette', false),
+      _collapsed: collapsed('Palette', true),
       colours: select(s.palette, [
         { value: 'bw', label: 'Black & white' },
         { value: 'gray', label: 'Grayscale levels' },
@@ -193,26 +224,52 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     if (color) adjust.saturation = [s.saturation, 0, 200, 1];
     adjust.reset = action('Reset Adjustments');
 
+    // Width and height are always shown and editable: typing a size switches to Custom Size.
+    const output: DialConfig = {
+      _collapsed: collapsed('Output', false),
+      size: select(s.outputSize, [
+        { value: 'image', label: 'Same as Picture' },
+        { value: 'custom', label: 'Custom Size' },
+        { value: 'screen', label: `This Screen · ${screen.width}×${screen.height}` },
+        ...SCREEN_PRESETS.map((p) => ({ value: p.id, label: `${p.label} · ${p.width}×${p.height}` })),
+      ]),
+      width: { type: 'text', default: String(shownSize()?.width ?? ''), placeholder: 'Width in pixels' },
+      height: { type: 'text', default: String(shownSize()?.height ?? ''), placeholder: 'Height in pixels' },
+    };
+    if (resolveOutput(s)) {
+      output.framing = select(s.outputFit, [
+        { value: 'fill', label: 'Fill' },
+        { value: 'fit', label: 'Fit' },
+      ]);
+      output.scale = [s.outputScale, 1, 4, 0.05];
+      if (s.outputFit === 'fit') {
+        output.bars = select(s.outputBars, [
+          { value: 'dark', label: 'Darkest Colour' },
+          { value: 'light', label: 'Lightest Colour' },
+        ]);
+      }
+      if (s.outputScale !== 1 || s.outputAlignX !== 0.5 || s.outputAlignY !== 0.5) output.recentre = action('Re-centre Picture');
+    }
+
+    // The picture controls sit directly under the panel's title.
+    const top: DialConfig = {
+      open: action('Open Image…'),
+      sample: action('Sample Picture'),
+      pixelSize: [s.pixelSize, 1, 16, 1],
+    };
+    const exact = exactFit();
+    if (exact) {
+      // The options depend only on the output size, so moving the slider never redraws the panel.
+      top.exactFit = select(exact.value, [
+        { value: NOT_EXACT, label: 'None (edges trimmed)' },
+        // e.g. "8 px (480×270)": the block size, and the grid of blocks it makes.
+        ...exact.sizes.map((n) => ({ value: String(n), label: `${n} px (${exact.out.width / n}×${exact.out.height / n})` })),
+      ]);
+    }
+
     return {
-      // The first section carries the app's name; DialKit's own panel header is hidden (style.css).
-      pixelDither: {
-        _collapsed: collapsed('Pixel Dither', false),
-        open: action('Open Image…'),
-        sample: action('Sample Picture'),
-        pixelSize: [s.pixelSize, 1, 16, 1],
-      },
-      // Width and height are always shown and editable: typing a size switches to Custom Size.
-      output: {
-        _collapsed: collapsed('Output', false),
-        size: select(s.outputSize, [
-          { value: 'image', label: 'Same as Picture' },
-          { value: 'custom', label: 'Custom Size' },
-          { value: 'screen', label: `This Screen · ${screen.width}×${screen.height}` },
-          ...SCREEN_PRESETS.map((p) => ({ value: p.id, label: `${p.label} · ${p.width}×${p.height}` })),
-        ]),
-        width: { type: 'text', default: String(shownSize()?.width ?? ''), placeholder: 'Width in pixels' },
-        height: { type: 'text', default: String(shownSize()?.height ?? ''), placeholder: 'Height in pixels' },
-      },
+      ...top,
+      output,
       dither,
       palette,
       adjust,
@@ -222,7 +279,6 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
           { value: 'fit', label: 'Fit' },
           { value: '1', label: '1×' },
           { value: '2', label: '2×' },
-          { value: '4', label: '4×' },
         ]),
         compare: s.compare,
       },
@@ -239,6 +295,8 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     const out: Record<string, unknown> = {};
     for (const [path, key] of Object.entries(BINDINGS)) out[path] = settings[key];
     if (isColorList(settings.palette)) out[HEX_PATH] = colorListText(settings);
+    const exact = exactFit();
+    if (exact) out[EXACT_PATH] = exact.value;
     out[WIDTH_PATH] = String(shownSize()?.width ?? '');
     out[HEIGHT_PATH] = String(shownSize()?.height ?? '');
     swatchColors()
@@ -251,8 +309,8 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     position: 'top-right',
     theme: 'system',
     versions: 'menu',
-    // Always open: its header, with the close button, is hidden (see style.css).
-    defaultOpen: true,
+    // On a phone the panel would cover the picture, so it starts collapsed there.
+    defaultOpen: window.innerWidth > 720,
     onOpenChange: (open) => h.openChange(open),
   });
 
@@ -292,6 +350,7 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
         if (path in current && current[path] !== v) updates[path] = v;
       }
       for (const [path, v] of Object.entries(updates)) kit.setValue(path, v as DialValue);
+      updateSegments();
     } finally {
       applying = false;
     }
@@ -304,6 +363,45 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
       if (!typing()) sync();
     });
   });
+
+  // Show SEGMENTED selects as button rows. DialKit redraws controls when the config's shape
+  // changes, so the rows are added again whenever their select row is new.
+  const segments = new Map<string, { select: Element; row: HTMLElement; control: ReturnType<typeof mountSegmentedControl> }>();
+  const segmentProps = (path: string) => {
+    const values = flatten(kit.getValues() as Record<string, unknown>);
+    const opts = (buildConfig() as Record<string, Record<string, { options?: { value: string; label: string }[] }>>)[path.split('.')[0]]?.[
+      path.split('.')[1]
+    ]?.options;
+    return { options: opts ?? [], value: String(values[path] ?? ''), onChange: (v: string) => kit.setValue(path, v) };
+  };
+  function attachSegments(): void {
+    for (const [label, path] of Object.entries(SEGMENTED)) {
+      const select = [...root.element.querySelectorAll('.dialkit-select-label')].find((l) => l.textContent === label)?.closest('.dialkit-select-row');
+      const seg = segments.get(path);
+      if (seg && (seg.select === select || !select)) {
+        if (!select) {
+          seg.control.destroy();
+          seg.row.remove();
+          segments.delete(path);
+        }
+        continue;
+      }
+      seg?.control.destroy();
+      seg?.row.remove();
+      if (!select) continue;
+      select.classList.add('pd-replaced');
+      const row = document.createElement('div');
+      row.className = 'dialkit-labeled-control';
+      const name = document.createElement('span');
+      name.className = 'dialkit-labeled-control-label';
+      name.textContent = label;
+      row.append(name);
+      select.after(row);
+      segments.set(path, { select, row, control: mountSegmentedControl(row, segmentProps(path)) });
+    }
+  }
+  const updateSegments = () => segments.forEach((seg, path) => seg.control.update(segmentProps(path)));
+  new MutationObserver(attachSegments).observe(root.element, { subtree: true, childList: true });
 
   // Remember folders the user opens or closes.
   new MutationObserver((records) => {
@@ -327,6 +425,14 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
 
     for (const [path, key] of Object.entries(BINDINGS)) {
       if (path in now && now[path] !== settings[key]) set(key, now[path] as never);
+    }
+
+    // Picking an exact fit sets the pixel size (unless the slider itself just moved).
+    const picked = now[EXACT_PATH];
+    let exactStale = false;
+    if (typeof picked === 'string' && !changed.includes('pixelSize') && picked !== exactFit()?.value) {
+      if (picked === NOT_EXACT) exactStale = true; // nothing to set: show the real state again
+      else set('pixelSize', Number(picked));
     }
 
     // Typing a width or height switches to a custom size, keeping the other side.
@@ -369,7 +475,10 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
       }
     }
 
-    if (!changed.length) return;
+    if (!changed.length) {
+      if (exactStale) sync();
+      return;
+    }
     h.changed(changed);
     sync();
   }, false);
