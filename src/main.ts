@@ -145,21 +145,13 @@ function paletteNote(): { text: string; warn: boolean } | null {
   return credit ? { text: `Palette: ${credit}`, warn: false } : null;
 }
 
-/** For a fixed output size: whether the blocks fit it exactly, and which sizes would. */
+/** For a fixed output size: a too-small picture, and how to move it. (Exact fits are in the panel.) */
 function wallpaperNotes(): Note[] {
   const out = resolveOutput(settings);
   if (!out) return [];
   const { width: w, height: h } = out;
   const n = settings.pixelSize;
   const notes: Note[] = [];
-  if (w % n === 0 && h % n === 0) {
-    notes.push({ text: `${n} px blocks fit ${w}×${h} exactly (${w / n}×${h / n} blocks).`, warn: false });
-  } else {
-    notes.push({
-      text: `${n} px blocks don't divide ${w}×${h} evenly, so the edge blocks are trimmed. Pick an Exact Fit to avoid that.`,
-      warn: false,
-    });
-  }
   if (source) {
     const fill = Math.max(w / source.width, h / source.height);
     const fit = Math.min(w / source.width, h / source.height);
