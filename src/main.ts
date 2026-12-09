@@ -8,7 +8,9 @@ import { makeSampleImage } from './ui/sample.ts';
 import type { Framing } from './core/resample.ts';
 import {
   DEFAULT_SETTINGS,
+  MAX_BLOCKS,
   MAX_LEVELS,
+  blockCount,
   colorListText,
   isColorList,
   loadSettings,
@@ -162,9 +164,20 @@ function wallpaperNotes(): Note[] {
   return notes;
 }
 
+/** Whether the settings make too many blocks to draw; nothing is rendered until they change. */
+function tooManyBlocks(): boolean {
+  return !!source && blockCount(settings, source) > MAX_BLOCKS;
+}
+
+function blocksNote(): Note | null {
+  if (!source || !tooManyBlocks()) return null;
+  const millions = (blockCount(settings, source) / 1e6).toFixed(0);
+  return { text: `That's ${millions} million blocks, too many to draw. Choose a larger pixel size or a smaller output size.`, warn: true };
+}
+
 function updateNote(): void {
   const palette = paletteNote();
-  const notes = [batchNote, inputNote, ...wallpaperNotes(), palette].filter((n): n is Note => n !== null);
+  const notes = [batchNote, inputNote, blocksNote(), ...wallpaperNotes(), palette].filter((n): n is Note => n !== null);
   noteEl.replaceChildren(
     ...notes.map((n) => {
       const line = document.createElement('span');
@@ -268,14 +281,25 @@ let rendered: { width: number; height: number; pixelSize: number; framing: Frami
 let exportId = -1;
 let exporting = false;
 
+/** Shows "Rendering…" when a render takes a while, so a slow one doesn't look stuck. */
+let slowTimer = 0;
+
 function requestRender(): void {
   if (!source) return;
+  if (tooManyBlocks()) {
+    statusEl.textContent = 'Not drawn: too many blocks.';
+    return;
+  }
   if (busy) {
     pending = true;
     return;
   }
   busy = true;
   send({ type: 'render', id: ++seq, params: toParams(settings) });
+  clearTimeout(slowTimer);
+  slowTimer = window.setTimeout(() => {
+    if (busy) statusEl.textContent = 'Rendering…';
+  }, 500);
 }
 
 function finishRender(): void {
@@ -466,6 +490,10 @@ frame.addEventListener('keydown', (e) => {
 function loadImageData(img: ImageData, name: string): void {
   source = { width: img.width, height: img.height, name };
   rendered = null;
+  // Where the last picture was dragged to means nothing for a new one: start centred.
+  settings.outputAlignX = DEFAULT_SETTINGS.outputAlignX;
+  settings.outputAlignY = DEFAULT_SETTINGS.outputAlignY;
+  saveSettings(settings);
   panel.setSourceSize({ width: img.width, height: img.height });
   updateNote();
   // Keep a copy on screen for the compare view before handing the pixels to the worker.
@@ -605,7 +633,7 @@ function startDownload(): void {
     statusEl.textContent = 'Open an image first.';
     return;
   }
-  if (exporting) return;
+  if (exporting || tooManyBlocks()) return; // the message box already says why
   exporting = true;
   exportId = ++seq;
   statusEl.textContent = 'Preparing the PNG…';

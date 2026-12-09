@@ -323,12 +323,22 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     },
   });
 
-  // A rebuild redraws the whole panel, so it waits while a text box is being typed in.
+  // A rebuild redraws the whole panel, so it waits while a text box is being typed in,
+  // and while a slider is being dragged (a drag would end when its slider is redrawn).
   let builtStructure = '';
   const typing = () => {
     const a = document.activeElement;
     return a instanceof HTMLTextAreaElement && root.element.contains(a);
   };
+  let pressed = false;
+  root.element.addEventListener('pointerdown', () => (pressed = true), true);
+  const release = () => {
+    if (!pressed) return;
+    pressed = false;
+    setTimeout(() => sync()); // after any click this press makes
+  };
+  window.addEventListener('pointerup', release, true);
+  window.addEventListener('pointercancel', release, true);
 
   function sync(): void {
     applying = true;
@@ -336,7 +346,7 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
       const config = buildConfig();
       const shape = structure(config);
       if (shape !== builtStructure) {
-        if (!typing()) {
+        if (!typing() && !pressed) {
           builtStructure = shape;
           kit.updateConfig(config);
         }
@@ -360,7 +370,9 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     // Let focus settle first: moving between controls inside the panel is not "leaving".
     // Leaving a text box also puts back what it should show if the text was not usable.
     setTimeout(() => {
-      if (!typing()) sync();
+      if (typing()) return;
+      h.notice(null); // the size boxes show a usable size again
+      sync();
     });
   });
 
@@ -434,6 +446,8 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
       if (picked === NOT_EXACT) exactStale = true; // nothing to set: show the real state again
       else set('pixelSize', Number(picked));
     }
+
+    if (changed.includes('outputSize')) h.notice(null);
 
     // Typing a width or height switches to a custom size, keeping the other side.
     // (When the size menu changed instead, the boxes still show the old size: leave them.)

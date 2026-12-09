@@ -116,6 +116,16 @@ export function resolveOutput(s: Settings): { width: number; height: number } | 
   return { width: s.outputWidth, height: s.outputHeight };
 }
 
+/** More blocks than this (16.8 million) take too long and too much memory to draw. */
+export const MAX_BLOCKS = 4096 * 4096;
+
+/** How many blocks these settings make from a picture of this size. */
+export function blockCount(s: Settings, picture: { width: number; height: number }): number {
+  const out = resolveOutput(s) ?? picture;
+  const n = Math.max(1, Math.floor(s.pixelSize));
+  return Math.ceil(out.width / n) * Math.ceil(out.height / n);
+}
+
 /** Greatest common divisor. */
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
 
