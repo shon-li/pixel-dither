@@ -48,17 +48,13 @@ body {
 
 /* ---------- Control panel (DialKit) ---------- */
 
-/* No saved versions: hide DialKit's versions and copy row under the title. */
-.dialkit-root .dialkit-panel-toolbar {
-  display: none !important;
-}
-
-/* DialKit pins the title to the top of the panel; here it scrolls away with the controls. */
+/* No panel header (title, close button, saved versions): the first section, "Pixel Dither",
+   acts as the title and folds like the others. The panel itself stays open. */
 .dialkit-root .dialkit-panel-inner:not([data-collapsed='true']) > .dialkit-folder-root > .dialkit-panel-header {
-  position: static;
+  display: none;
 }
-.dialkit-root .dialkit-panel-inner:not([data-collapsed='true']) > .dialkit-folder-root > .dialkit-panel-header::before {
-  content: none;
+.dialkit-root .dialkit-panel-inner:not([data-collapsed='true']) {
+  padding-top: 10px;
 }
 
 /* ---------- Messages ---------- */

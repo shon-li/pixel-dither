@@ -49,7 +49,7 @@ const MAX_SWATCHES = 64;
 
 /** Panel paths that map one-to-one onto a setting. */
 const BINDINGS: Record<string, keyof Settings> = {
-  'image.pixelSize': 'pixelSize',
+  'pixelDither.pixelSize': 'pixelSize',
   'output.size': 'outputSize',
   'dither.method': 'method',
   'dither.kernel': 'kernel',
@@ -78,8 +78,8 @@ const SWATCH_PREFIX = 'palette.swatches.';
 const swatchKey = (i: number) => `colour ${i + 1}`;
 
 const ACTIONS: Record<string, PanelAction> = {
-  'image.open': 'open',
-  'image.sample': 'sample',
+  'pixelDither.open': 'open',
+  'pixelDither.sample': 'sample',
   'palette.loadPaletteFile': 'loadPaletteFile',
   'palette.copyToCustom': 'copyToCustom',
   'adjust.reset': 'resetAdjustments',
@@ -194,8 +194,9 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     adjust.reset = action('Reset Adjustments');
 
     return {
-      image: {
-        _collapsed: collapsed('Image', false),
+      // The first section carries the app's name; DialKit's own panel header is hidden (style.css).
+      pixelDither: {
+        _collapsed: collapsed('Pixel Dither', false),
         open: action('Open Image…'),
         sample: action('Sample Picture'),
         pixelSize: [s.pixelSize, 1, 16, 1],
@@ -228,7 +229,7 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
       export: {
         _collapsed: collapsed('Export', false),
         download: action('Download PNG'),
-        batch: action(batchRunning ? 'Cancel Batch' : 'Process Several Images…'),
+        batch: action(batchRunning ? 'Cancel Batch' : 'Use This Effect on Several Images…'),
       },
     };
   }
@@ -250,8 +251,8 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     position: 'top-right',
     theme: 'system',
     versions: 'menu',
-    // On a phone the panel would cover the picture, so it starts collapsed there.
-    defaultOpen: window.innerWidth > 720,
+    // Always open: its header, with the close button, is hidden (see style.css).
+    defaultOpen: true,
     onOpenChange: (open) => h.openChange(open),
   });
 

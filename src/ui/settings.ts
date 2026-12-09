@@ -39,7 +39,7 @@ export const DEFAULT_SETTINGS: Settings = {
   kernel: 'floyd-steinberg',
   strength: 100,
   serpentine: true,
-  clampError: false,
+  clampError: true,
   bayerSize: '8',
   perChannel: false,
   linearLight: false,
