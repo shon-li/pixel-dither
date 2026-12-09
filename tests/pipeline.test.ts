@@ -15,6 +15,7 @@ const params = (over: Partial<DitherParams> = {}): DitherParams => ({
   palette: { kind: 'rgb', levels: 2 },
   linearLight: true,
   adjust: NEUTRAL_ADJUSTMENTS,
+  output: null,
   ...over,
 });
 
@@ -77,5 +78,51 @@ describe('pipeline', () => {
     const p = params({ method: 'blue-noise', pixelSize: 3 });
     cache.renderSmall(params({ pixelSize: 3, adjust: { ...NEUTRAL_ADJUSTMENTS, saturation: 1.5 } }));
     expect(Array.from(cache.renderFull(p).data)).toEqual(Array.from(runPipeline(src, p).data));
+  });
+
+  describe('fixed output size (wallpaper)', () => {
+    /** Every pixel equals the top-left pixel of its block, with blocks aligned to the trimmed grid. */
+    const expectBlocks = (out: { width: number; height: number; data: Uint8ClampedArray }, n: number, offX: number, offY: number) => {
+      const px = new Uint32Array(out.data.buffer);
+      for (let y = 0; y < out.height; y++)
+        for (let x = 0; x < out.width; x++) {
+          const bx = Math.max(0, Math.floor((x + offX) / n) * n - offX);
+          const by = Math.max(0, Math.floor((y + offY) / n) * n - offY);
+          expect(px[y * out.width + x]).toBe(px[by * out.width + bx]);
+        }
+    };
+
+    for (const method of ['error-diffusion', 'blue-noise', 'bayer'] as const) {
+      it(`${method}: output is exactly the requested size, in whole blocks`, () => {
+        const out = runPipeline(src, params({ method, pixelSize: 4, output: { width: 64, height: 36 } }));
+        expect(out.width).toBe(64);
+        expect(out.height).toBe(36);
+        expectBlocks(out, 4, 0, 0);
+      });
+    }
+
+    it('a block size that does not divide the output trims the edges evenly', () => {
+      // 64 / 7 → 10 columns = 70 px, 3 trimmed from the left; 36 / 7 → 6 rows = 42 px, 3 from the top.
+      const out = runPipeline(src, params({ pixelSize: 7, output: { width: 64, height: 36 } }));
+      expect(out.width).toBe(64);
+      expect(out.height).toBe(36);
+      expectBlocks(out, 7, 3, 3);
+    });
+
+    it('can be larger than the source picture', () => {
+      const out = runPipeline(src, params({ pixelSize: 2, output: { width: 120, height: 80 } }));
+      expect(out.width).toBe(120);
+      expect(out.height).toBe(80);
+    });
+
+    it('cache gives the same result as the plain pipeline', () => {
+      const cache = new PipelineCache();
+      cache.setSource(src);
+      const p = params({ method: 'blue-noise', pixelSize: 5, output: { width: 48, height: 48 } });
+      cache.renderSmall(params({ pixelSize: 5 })); // a different size must not be reused
+      const small = cache.renderSmall(p);
+      expect(small.framing).toMatchObject({ cols: 10, rows: 10, offsetX: 1, offsetY: 1 });
+      expect(Array.from(cache.renderFull(p).data)).toEqual(Array.from(runPipeline(src, p).data));
+    });
   });
 });

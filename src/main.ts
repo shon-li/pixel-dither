@@ -5,7 +5,19 @@ import type { FromWorker, ToWorker } from './protocol.ts';
 import type { Rgb8 } from './core/quantize.ts';
 import { createPanel } from './ui/panel.ts';
 import { makeSampleImage } from './ui/sample.ts';
-import { DEFAULT_SETTINGS, MAX_LEVELS, colorListText, isColorList, loadSettings, saveSettings, toParams, type Settings } from './ui/settings.ts';
+import type { Framing } from './core/resample.ts';
+import {
+  DEFAULT_SETTINGS,
+  MAX_LEVELS,
+  colorListText,
+  exactBlockSizes,
+  isColorList,
+  loadSettings,
+  resolveOutput,
+  saveSettings,
+  toParams,
+  type Settings,
+} from './ui/settings.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -68,6 +80,10 @@ const panel = createPanel(settings, {
     }
   },
   openChange: () => requestAnimationFrame(() => updatePanelSpace()),
+  notice(text) {
+    inputNote = text ? { text, warn: true } : null;
+    updateNote();
+  },
 });
 
 const VIEW_ONLY = new Set<keyof Settings>(['zoom', 'compare']);
@@ -100,8 +116,11 @@ watchPanel();
 
 // ---------- Messages under the picture ----------
 
+type Note = { text: string; warn: boolean };
 /** A batch message, shown until the settings next change. */
-let batchNote: { text: string; warn: boolean } | null = null;
+let batchNote: Note | null = null;
+/** A problem with something typed into the panel. */
+let inputNote: Note | null = null;
 
 /** Hints about the current colour list: problems with it, or who made the preset. */
 function paletteNote(): { text: string; warn: boolean } | null {
@@ -116,10 +135,39 @@ function paletteNote(): { text: string; warn: boolean } | null {
   return credit ? { text: `Palette: ${credit}`, warn: false } : null;
 }
 
+/** For a fixed output size: whether the blocks fit it exactly, and which sizes would. */
+function wallpaperNotes(): Note[] {
+  const out = resolveOutput(settings);
+  if (!out) return [];
+  const { width: w, height: h } = out;
+  const n = settings.pixelSize;
+  const notes: Note[] = [];
+  if (w % n === 0 && h % n === 0) {
+    notes.push({ text: `${n} px blocks fit ${w}×${h} exactly (${w / n}×${h / n} blocks).`, warn: false });
+  } else {
+    const exact = exactBlockSizes(w, h, 16);
+    notes.push({
+      text: `${n} px blocks don't divide ${w}×${h} evenly, so the edge blocks are trimmed. Exact fits: ${exact.join(', ')} px.`,
+      warn: false,
+    });
+  }
+  if (source && Math.max(w / source.width, h / source.height) > n) {
+    notes.push({ text: 'The picture has fewer pixels than there are blocks, so it will look soft.', warn: true });
+  }
+  return notes;
+}
+
 function updateNote(): void {
-  const note = batchNote ?? paletteNote();
-  noteEl.textContent = note?.text ?? '';
-  noteEl.classList.toggle('warn', !!note?.warn);
+  const palette = paletteNote();
+  const notes = [batchNote, inputNote, ...wallpaperNotes(), palette].filter((n): n is Note => n !== null);
+  noteEl.replaceChildren(
+    ...notes.map((n) => {
+      const line = document.createElement('span');
+      line.textContent = n.text;
+      if (n.warn) line.className = 'warn';
+      return line;
+    }),
+  );
 }
 
 function onSettingsChanged(rerender = true): void {
@@ -137,10 +185,11 @@ paletteFile.addEventListener('change', async () => {
   if (!f) return;
   const { colors } = parsePaletteText(await f.text());
   if (!colors.length) {
-    noteEl.textContent = `No colours found in “${f.name}”.`;
-    noteEl.classList.add('warn');
+    inputNote = { text: `No colours found in “${f.name}”.`, warn: true };
+    updateNote();
     return;
   }
+  inputNote = null;
   settings.palette = 'custom';
   settings.customPalette = formatHexPalette(colors);
   panel.sync();
@@ -209,7 +258,7 @@ let loadId = -1;
 let busy = false;
 let pending = false;
 let source: { width: number; height: number; name: string } | null = null;
-let rendered: { width: number; height: number; pixelSize: number } | null = null;
+let rendered: { width: number; height: number; pixelSize: number; framing: Framing | null } | null = null;
 let exportId = -1;
 let exporting = false;
 
@@ -245,12 +294,15 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
         view.width = msg.width;
         view.height = msg.height;
         viewCtx.putImageData(new ImageData(msg.pixels as Uint8ClampedArray<ArrayBuffer>, msg.width, msg.height), 0, 0);
-        rendered = { width: msg.width, height: msg.height, pixelSize: msg.pixelSize };
+        rendered = { width: msg.width, height: msg.height, pixelSize: msg.pixelSize, framing: msg.framing };
         showAdaptiveColors(settings.palette === 'adaptive' ? msg.colors : null);
         frame.hidden = false;
         empty.hidden = true;
         layout();
-        statusEl.textContent = `${source.width}×${source.height} → ${msg.width}×${msg.height} · ${msg.ms.toFixed(0)} ms`;
+        const f = msg.framing;
+        statusEl.textContent = f
+          ? `${source.width}×${source.height} → ${f.cols}×${f.rows} blocks → ${f.width}×${f.height} · ${msg.ms.toFixed(0)} ms`
+          : `${source.width}×${source.height} → ${msg.width}×${msg.height} · ${msg.ms.toFixed(0)} ms`;
       }
       finishRender();
       break;
@@ -277,23 +329,40 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
 
 function layout(): void {
   if (!source || !rendered) return;
+  const f = rendered.framing;
+  const outW = f ? f.width : source.width;
+  const outH = f ? f.height : source.height;
   let scale: number;
   if (settings.zoom === 'fit') {
     const cs = getComputedStyle(stage);
     const availW = Math.max(1, stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
     const availH = Math.max(1, stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom));
-    scale = Math.min(availW / source.width, availH / source.height);
+    scale = Math.min(availW / outW, availH / outH);
   } else {
     scale = Number(settings.zoom);
   }
   const n = rendered.pixelSize;
-  frame.style.width = `${source.width * scale}px`;
-  frame.style.height = `${source.height * scale}px`;
-  orig.style.width = frame.style.width;
-  orig.style.height = frame.style.height;
-  // Includes any partial edge block; the frame crops it, as the export does.
-  view.style.width = `${rendered.width * n * scale}px`;
-  view.style.height = `${rendered.height * n * scale}px`;
+  const px = (v: number) => `${v}px`;
+  frame.style.width = px(outW * scale);
+  frame.style.height = px(outH * scale);
+  // The block grid may be a little larger than the output (partial edge blocks);
+  // the frame crops it, as the export does.
+  view.style.width = px(rendered.width * n * scale);
+  view.style.height = px(rendered.height * n * scale);
+  view.style.left = px(f ? -f.offsetX * scale : 0);
+  view.style.top = px(f ? -f.offsetY * scale : 0);
+  if (f) {
+    // Place the original so the part the grid was made from lines up with it.
+    const k = (f.cols * n * scale) / f.crop.w;
+    orig.style.width = px(source.width * k);
+    orig.style.height = px(source.height * k);
+    orig.style.left = px(-f.crop.x * k - f.offsetX * scale);
+    orig.style.top = px(-f.crop.y * k - f.offsetY * scale);
+  } else {
+    orig.style.width = frame.style.width;
+    orig.style.height = frame.style.height;
+    orig.style.left = orig.style.top = '0px';
+  }
 }
 
 new ResizeObserver(() => layout()).observe(stage);
@@ -303,6 +372,8 @@ new ResizeObserver(() => layout()).observe(stage);
 function loadImageData(img: ImageData, name: string): void {
   source = { width: img.width, height: img.height, name };
   rendered = null;
+  panel.setSourceSize({ width: img.width, height: img.height });
+  updateNote();
   // Keep a copy on screen for the compare view before handing the pixels to the worker.
   orig.width = img.width;
   orig.height = img.height;
@@ -336,7 +407,9 @@ function outputName(sourceName: string): string {
   const method =
     settings.method === 'blue-noise' ? 'bluenoise' : settings.method === 'bayer' ? `bayer${settings.bayerSize}` : settings.kernel;
   const palette = settings.palette === 'adaptive' ? `adaptive${settings.adaptiveColors}` : settings.palette.replace(PRESET_PREFIX, '');
-  return `${baseName(sourceName)}-${method}-${palette}-${settings.pixelSize}px.png`;
+  const out = resolveOutput(settings);
+  const size = out ? `-${out.width}x${out.height}` : '';
+  return `${baseName(sourceName)}-${method}-${palette}-${settings.pixelSize}px${size}.png`;
 }
 
 function exportName(): string {

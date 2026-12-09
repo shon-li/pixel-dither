@@ -69,11 +69,11 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
       }
       case 'render': {
         const t0 = performance.now();
-        const { image, colors } = cache.renderSmall(msg.params);
+        const { image, colors, framing } = cache.renderSmall(msg.params);
         const ms = performance.now() - t0;
         const pixelSize = Math.max(1, Math.floor(msg.params.pixelSize));
         post(
-          { type: 'rendered', id: msg.id, width: image.width, height: image.height, pixelSize, pixels: image.data, colors, ms },
+          { type: 'rendered', id: msg.id, width: image.width, height: image.height, pixelSize, pixels: image.data, colors, framing, ms },
           [image.data.buffer],
         );
         break;

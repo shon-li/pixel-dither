@@ -27,19 +27,23 @@ export interface Settings {
   saturation: number; // 0 … 200 (%)
   zoom: 'fit' | '1' | '2' | '4';
   compare: boolean;
+  /** 'image' keeps the picture's size; 'custom' uses outputWidth × outputHeight; else a screen preset id. */
+  outputSize: string;
+  outputWidth: number;
+  outputHeight: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   pixelSize: 4,
-  method: 'error-diffusion',
+  method: 'blue-noise',
   kernel: 'floyd-steinberg',
   strength: 100,
   serpentine: true,
   clampError: false,
   bayerSize: '8',
   perChannel: false,
-  linearLight: true,
-  palette: 'rgb',
+  linearLight: false,
+  palette: 'adaptive',
   levels: 2,
   adaptiveColors: 16,
   customPalette: '#1a1c2c #5d275d #b13e53 #ef7d57 #ffcd75 #a7f070 #38b764 #257179 #29366f #3b5dc9 #41a6f6 #73eff7 #f4f4f4 #94b0c2 #566c86 #333c57',
@@ -49,7 +53,62 @@ export const DEFAULT_SETTINGS: Settings = {
   saturation: 100,
   zoom: 'fit',
   compare: false,
+  outputSize: 'image',
+  outputWidth: 3840,
+  outputHeight: 2160,
 };
+
+/** Output sizes are limited to what browsers can safely hold in a canvas. */
+export const OUTPUT_MIN = 16;
+export const OUTPUT_MAX = 8192;
+
+export interface ScreenPreset {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+}
+
+/** Common screens, at their native pixel sizes. */
+export const SCREEN_PRESETS: ScreenPreset[] = [
+  { id: '4k', label: '4K UHD', width: 3840, height: 2160 },
+  { id: '5k', label: '5K', width: 5120, height: 2880 },
+  { id: '1440p', label: 'QHD 1440p', width: 2560, height: 1440 },
+  { id: '1080p', label: 'Full HD 1080p', width: 1920, height: 1080 },
+  { id: 'ultrawide', label: 'Ultrawide', width: 3440, height: 1440 },
+  { id: 'imac-24', label: 'iMac 24″', width: 4480, height: 2520 },
+  { id: 'mba-13', label: 'MacBook Air 13″', width: 2560, height: 1664 },
+  { id: 'mba-15', label: 'MacBook Air 15″', width: 2880, height: 1864 },
+  { id: 'mbp-14', label: 'MacBook Pro 14″', width: 3024, height: 1964 },
+  { id: 'mbp-16', label: 'MacBook Pro 16″', width: 3456, height: 2234 },
+  { id: 'iphone-61', label: 'iPhone 6.1″', width: 1179, height: 2556 },
+  { id: 'iphone-63', label: 'iPhone 6.3″', width: 1206, height: 2622 },
+  { id: 'iphone-69', label: 'iPhone 6.9″', width: 1320, height: 2868 },
+];
+
+/** This device's screen in real pixels (CSS size × pixel ratio). */
+export function thisScreen(): { width: number; height: number } {
+  const r = window.devicePixelRatio || 1;
+  return { width: Math.round(window.screen.width * r), height: Math.round(window.screen.height * r) };
+}
+
+/** The fixed output size the settings ask for, or null to keep the picture's own size. */
+export function resolveOutput(s: Settings): { width: number; height: number } | null {
+  if (s.outputSize === 'image') return null;
+  if (s.outputSize === 'screen') return thisScreen();
+  const preset = SCREEN_PRESETS.find((p) => p.id === s.outputSize);
+  if (preset) return { width: preset.width, height: preset.height };
+  return { width: s.outputWidth, height: s.outputHeight };
+}
+
+/** Greatest common divisor. */
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+
+/** Block sizes from 1 to `max` that divide both sides exactly. */
+export function exactBlockSizes(width: number, height: number, max: number): number[] {
+  const g = gcd(width, height);
+  return Array.from({ length: max }, (_, i) => i + 1).filter((n) => g % n === 0);
+}
 
 export const MAX_LEVELS = { bw: 2, gray: 16, rgb: 8 } as const;
 
@@ -81,6 +140,7 @@ export function toParams(s: Settings): DitherParams {
     perChannel: s.perChannel,
     palette: paletteSpec(s),
     linearLight: s.linearLight,
+    output: resolveOutput(s),
     adjust: {
       brightness: s.brightness / 100,
       contrast: s.contrast / 100,
@@ -111,6 +171,9 @@ export function loadSettings(): Settings {
       const s = { ...DEFAULT_SETTINGS, ...stored };
       // A preset that no longer exists falls back to the custom palette.
       if (s.palette.startsWith(PRESET_PREFIX) && !findPreset(s.palette)) s.palette = 'custom';
+      if (s.outputSize !== 'image' && s.outputSize !== 'custom' && s.outputSize !== 'screen' && !SCREEN_PRESETS.some((p) => p.id === s.outputSize)) {
+        s.outputSize = 'image';
+      }
       return s;
     }
   } catch {

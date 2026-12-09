@@ -1,4 +1,5 @@
 import type { DitherParams } from './core/pipeline.ts';
+import type { Framing } from './core/resample.ts';
 
 export type ToWorker =
   | { type: 'load'; id: number; width: number; height: number; pixels: Uint8ClampedArray }
@@ -18,6 +19,8 @@ export type FromWorker =
       pixels: Uint8ClampedArray;
       /** Palette colours used (flat 8-bit sRGB) for colour-list palettes, else null. */
       colors: Uint8Array | null;
+      /** How the picture was fitted to a fixed output size, or null. */
+      framing: Framing | null;
       ms: number;
     }
   | { type: 'exported'; id: number; blob: Blob }

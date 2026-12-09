@@ -6,7 +6,7 @@ import { BLUE_NOISE, thresholdDither } from './dither/threshold.ts';
 import type { FloatImage, RgbaImage } from './image.ts';
 import { buildColorPalette, buildPalette, type Palette, type PaletteSpec } from './palette.ts';
 import { adaptivePalette } from './quantize.ts';
-import { boxDownscale, nearestUpscale } from './resample.ts';
+import { areaResample, boxDownscale, nearestUpscale, wallpaperFraming, type Framing } from './resample.ts';
 
 export type MethodId = 'error-diffusion' | 'blue-noise' | 'bayer';
 
@@ -27,6 +27,11 @@ export interface DitherParams {
   /** Dither in linear light rather than on sRGB-encoded values. */
   linearLight: boolean;
   adjust: Adjustments;
+  /**
+   * A fixed output size (e.g. a screen, for a wallpaper), or null to keep the picture's size.
+   * With a fixed size the picture is scaled to cover it, centred and cropped.
+   */
+  output: { width: number; height: number } | null;
 }
 
 export interface DitherResult {
@@ -62,28 +67,47 @@ export function ditherSmall(small: FloatImage, p: DitherParams): DitherResult {
   return { image, colors: palette.type === 'colors' ? palette.u8 : null };
 }
 
-/**
- * Full pipeline: downscale ÷N → adjust → dither → upscale ×N (cropped to the source size).
- */
-export function runPipeline(src: RgbaImage, p: DitherParams): RgbaImage {
+/** The block grid for these settings: the picture shrunk ÷N, or fitted to the output size. */
+function shrink(src: RgbaImage, p: DitherParams): { small: FloatImage; framing: Framing | null } {
   const n = Math.max(1, Math.floor(p.pixelSize));
-  const { image } = ditherSmall(boxDownscale(src, n), p);
+  if (!p.output) return { small: boxDownscale(src, n), framing: null };
+  const framing = wallpaperFraming(src.width, src.height, p.output.width, p.output.height, n);
+  return { small: areaResample(src, framing.crop, framing.cols, framing.rows), framing };
+}
+
+/** Enlarge the dithered grid ×N and crop it to the source size, or to the output size. */
+function enlarge(image: RgbaImage, src: { width: number; height: number }, n: number, framing: Framing | null): RgbaImage {
+  if (framing) return nearestUpscale(image, n, framing.width, framing.height, framing.offsetX, framing.offsetY);
   return n === 1 ? image : nearestUpscale(image, n, src.width, src.height);
 }
 
 /**
- * Caches the downscaled image so that changing adjustments, method or palette
- * doesn't repeat the downscale. Only a new source or pixel size invalidates it.
+ * Full pipeline: shrink (÷N, or fit to the output size) → adjust → dither → enlarge ×N → crop.
+ */
+export function runPipeline(src: RgbaImage, p: DitherParams): RgbaImage {
+  const n = Math.max(1, Math.floor(p.pixelSize));
+  const { small, framing } = shrink(src, p);
+  return enlarge(ditherSmall(small, p).image, src, n, framing);
+}
+
+export interface RenderResult extends DitherResult {
+  /** How the picture was fitted to a fixed output size, or null when it keeps its own size. */
+  framing: Framing | null;
+}
+
+/**
+ * Caches the shrunk image so that changing adjustments, method or palette
+ * doesn't repeat it. Only a new source, pixel size or output size invalidates it.
  */
 export class PipelineCache {
   private source: RgbaImage | null = null;
-  private smallFor = -1;
-  private small: FloatImage | null = null;
+  private smallKey = '';
+  private small: { small: FloatImage; framing: Framing | null } | null = null;
 
   setSource(src: RgbaImage): void {
     this.source = src;
     this.small = null;
-    this.smallFor = -1;
+    this.smallKey = '';
   }
 
   get hasSource(): boolean {
@@ -94,22 +118,23 @@ export class PipelineCache {
     return this.source ? { width: this.source.width, height: this.source.height } : null;
   }
 
-  /** Dithered image at the reduced size (for display, which scales it up with CSS). */
-  renderSmall(p: DitherParams): DitherResult {
+  /** Dithered block grid (for display, which scales it up with CSS). */
+  renderSmall(p: DitherParams): RenderResult {
     if (!this.source) throw new Error('No source image');
     const n = Math.max(1, Math.floor(p.pixelSize));
-    if (this.smallFor !== n || !this.small) {
-      this.small = boxDownscale(this.source, n);
-      this.smallFor = n;
+    const key = `${n}|${p.output ? `${p.output.width}x${p.output.height}` : ''}`;
+    if (this.smallKey !== key || !this.small) {
+      this.small = shrink(this.source, p);
+      this.smallKey = key;
     }
-    return ditherSmall(this.small, p);
+    return { ...ditherSmall(this.small.small, p), framing: this.small.framing };
   }
 
-  /** Full-size result, upscaled with nearest neighbour and cropped to the source size. */
+  /** Full-size result: enlarged with nearest neighbour and cropped. */
   renderFull(p: DitherParams): RgbaImage {
     if (!this.source) throw new Error('No source image');
     const n = Math.max(1, Math.floor(p.pixelSize));
-    const { image } = this.renderSmall(p);
-    return n === 1 ? image : nearestUpscale(image, n, this.source.width, this.source.height);
+    const { image, framing } = this.renderSmall(p);
+    return enlarge(image, this.source, n, framing);
   }
 }

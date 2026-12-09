@@ -8,7 +8,17 @@ import { KERNELS } from '../core/dither/kernels.ts';
 import { formatHexPalette, parseHexPalette } from '../core/palette.ts';
 import { PRESETS, PRESET_PREFIX } from '../core/presets.ts';
 import type { Rgb8 } from '../core/quantize.ts';
-import { MAX_LEVELS, colorListText, isColorList, type Settings } from './settings.ts';
+import {
+  MAX_LEVELS,
+  OUTPUT_MAX,
+  OUTPUT_MIN,
+  SCREEN_PRESETS,
+  colorListText,
+  isColorList,
+  resolveOutput,
+  thisScreen,
+  type Settings,
+} from './settings.ts';
 
 export type PanelAction = 'open' | 'sample' | 'loadPaletteFile' | 'copyToCustom' | 'resetAdjustments' | 'download' | 'batch';
 
@@ -18,6 +28,8 @@ export interface PanelHandlers {
   action(action: PanelAction): void;
   /** The panel was opened or collapsed. */
   openChange(open: boolean): void;
+  /** A problem with something typed into the panel, or null once it is fixed. */
+  notice(text: string | null): void;
 }
 
 export interface Panel {
@@ -26,6 +38,8 @@ export interface Panel {
   /** Colours the adaptive palette picked from the image, shown as swatches. */
   setAdaptiveColors(colors: Rgb8[]): void;
   setBatchRunning(running: boolean): void;
+  /** The loaded picture's size, shown as the output size when it keeps its own size. */
+  setSourceSize(size: { width: number; height: number } | null): void;
   /** The floating panel, for measuring how much of the page it covers. */
   readonly element: HTMLElement;
 }
@@ -36,6 +50,7 @@ const MAX_SWATCHES = 64;
 /** Panel paths that map one-to-one onto a setting. */
 const BINDINGS: Record<string, keyof Settings> = {
   'image.pixelSize': 'pixelSize',
+  'output.size': 'outputSize',
   'dither.method': 'method',
   'dither.kernel': 'kernel',
   'dither.matrix': 'bayerSize',
@@ -55,6 +70,10 @@ const BINDINGS: Record<string, keyof Settings> = {
   'view.compare': 'compare',
 };
 const HEX_PATH = 'palette.hexColours';
+const WIDTH_PATH = 'output.width';
+const HEIGHT_PATH = 'output.height';
+/** Text boxes: never overwritten while the user is typing in the panel. */
+const TEXT_PATHS = new Set([HEX_PATH, WIDTH_PATH, HEIGHT_PATH]);
 const SWATCH_PREFIX = 'palette.swatches.';
 const swatchKey = (i: number) => `colour ${i + 1}`;
 
@@ -72,6 +91,19 @@ const hex = ([r, g, b]: Rgb8) => formatHexPalette([[r, g, b]]);
 const select = (value: string, options: { value: string; label: string }[]) => ({ type: 'select' as const, options, default: value });
 const action = (label: string) => ({ type: 'action' as const, label });
 
+/**
+ * The shape of a config, without current values: two configs with the same structure
+ * draw the same controls, so DialKit need not rebuild the panel.
+ */
+function structure(config: DialConfig): string {
+  return JSON.stringify(config, (key, v) => {
+    if (key === 'default' || key === '_collapsed') return undefined;
+    if (Array.isArray(v) && typeof v[0] === 'number') return v.slice(1); // slider: drop the value
+    if (typeof v === 'boolean') return 'toggle';
+    return v;
+  });
+}
+
 /** Flatten DialKit's nested values into path → value. */
 function flatten(values: Record<string, unknown>, prefix = '', out: Record<string, unknown> = {}): Record<string, unknown> {
   for (const [k, v] of Object.entries(values)) {
@@ -85,6 +117,13 @@ function flatten(values: Record<string, unknown>, prefix = '', out: Record<strin
 export function createPanel(settings: Settings, h: PanelHandlers): Panel {
   let adaptive: Rgb8[] = [];
   let batchRunning = false;
+  let sourceSize: { width: number; height: number } | null = null;
+  /** Folders the user opened or closed, by title, so a rebuild keeps them that way. */
+  const folderOpen = new Map<string, boolean>();
+  const collapsed = (title: string, byDefault: boolean) => !(folderOpen.get(title) ?? !byDefault);
+
+  /** The output size to show: the fixed size, else the picture's size (if one is loaded). */
+  const shownSize = () => resolveOutput(settings) ?? sourceSize;
 
   /** The colours the swatches show for the current palette. */
   const swatchColors = (): Rgb8[] => {
@@ -95,10 +134,12 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
 
   function buildConfig(): DialConfig {
     const s = settings;
+    const screen = thisScreen();
     const color = s.palette === 'rgb' || s.palette === 'adaptive' || isColorList(s.palette);
     const swatches = swatchColors().slice(0, MAX_SWATCHES);
 
     const dither: DialConfig = {
+      _collapsed: collapsed('Dither', false),
       method: select(s.method, [
         { value: 'error-diffusion', label: 'Error diffusion' },
         { value: 'blue-noise', label: 'Blue noise' },
@@ -120,6 +161,7 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     dither.linearLight = s.linearLight;
 
     const palette: DialConfig = {
+      _collapsed: collapsed('Palette', false),
       colours: select(s.palette, [
         { value: 'bw', label: 'Black & white' },
         { value: 'gray', label: 'Grayscale levels' },
@@ -135,7 +177,7 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
       palette.hexColours = { type: 'text', default: colorListText(s), placeholder: '#000000 #ffffff #ff004d …' };
     }
     if (swatches.length) {
-      const folder: DialConfig = { _collapsed: true };
+      const folder: DialConfig = { _collapsed: collapsed('Swatches', true) };
       swatches.forEach((c, i) => (folder[swatchKey(i)] = { type: 'color', default: hex(c) }));
       palette.swatches = folder;
     }
@@ -143,6 +185,7 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     if (s.palette === 'adaptive' && adaptive.length) palette.copyToCustom = action('Copy to Custom Colours');
 
     const adjust: DialConfig = {
+      _collapsed: collapsed('Adjust', true),
       brightness: [s.brightness, -100, 100, 1],
       contrast: [s.contrast, -100, 100, 1],
       gamma: [s.gamma, 0.25, 4, 0.05],
@@ -152,14 +195,28 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
 
     return {
       image: {
+        _collapsed: collapsed('Image', false),
         open: action('Open Image…'),
         sample: action('Sample Picture'),
         pixelSize: [s.pixelSize, 1, 16, 1],
+      },
+      // Width and height are always shown and editable: typing a size switches to Custom Size.
+      output: {
+        _collapsed: collapsed('Output', false),
+        size: select(s.outputSize, [
+          { value: 'image', label: 'Same as Picture' },
+          { value: 'custom', label: 'Custom Size' },
+          { value: 'screen', label: `This Screen · ${screen.width}×${screen.height}` },
+          ...SCREEN_PRESETS.map((p) => ({ value: p.id, label: `${p.label} · ${p.width}×${p.height}` })),
+        ]),
+        width: { type: 'text', default: String(shownSize()?.width ?? ''), placeholder: 'Width in pixels' },
+        height: { type: 'text', default: String(shownSize()?.height ?? ''), placeholder: 'Height in pixels' },
       },
       dither,
       palette,
       adjust,
       view: {
+        _collapsed: collapsed('View', false),
         zoom: select(s.zoom, [
           { value: 'fit', label: 'Fit' },
           { value: '1', label: '1×' },
@@ -169,6 +226,7 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
         compare: s.compare,
       },
       export: {
+        _collapsed: collapsed('Export', false),
         download: action('Download PNG'),
         batch: action(batchRunning ? 'Cancel Batch' : 'Process Several Images…'),
       },
@@ -180,6 +238,8 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     const out: Record<string, unknown> = {};
     for (const [path, key] of Object.entries(BINDINGS)) out[path] = settings[key];
     if (isColorList(settings.palette)) out[HEX_PATH] = colorListText(settings);
+    out[WIDTH_PATH] = String(shownSize()?.width ?? '');
+    out[HEIGHT_PATH] = String(shownSize()?.height ?? '');
     swatchColors()
       .slice(0, MAX_SWATCHES)
       .forEach((c, i) => (out[SWATCH_PREFIX + swatchKey(i)] = hex(c)));
@@ -204,9 +264,8 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     },
   });
 
-  // Typing in the hex box must not lose focus, so a rebuild that would redraw the
-  // panel waits until the box is left. Value updates go through straight away.
-  let configDirty = false;
+  // A rebuild redraws the whole panel, so it waits while a text box is being typed in.
+  let builtStructure = '';
   const typing = () => {
     const a = document.activeElement;
     return a instanceof HTMLTextAreaElement && root.element.contains(a);
@@ -215,15 +274,20 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
   function sync(): void {
     applying = true;
     try {
-      if (typing()) configDirty = true;
-      else {
-        configDirty = false;
-        kit.updateConfig(buildConfig());
+      const config = buildConfig();
+      const shape = structure(config);
+      if (shape !== builtStructure) {
+        if (!typing()) {
+          builtStructure = shape;
+          kit.updateConfig(config);
+        }
       }
       // updateConfig keeps the panel's previous values, so set ours explicitly.
       const current = flatten(kit.getValues() as Record<string, unknown>);
       const updates: Record<string, unknown> = {};
+      const busy = typing();
       for (const [path, v] of Object.entries(wanted())) {
+        if (busy && TEXT_PATHS.has(path)) continue;
         if (path in current && current[path] !== v) updates[path] = v;
       }
       for (const [path, v] of Object.entries(updates)) kit.setValue(path, v as DialValue);
@@ -234,10 +298,20 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
 
   root.element.addEventListener('focusout', () => {
     // Let focus settle first: moving between controls inside the panel is not "leaving".
+    // Leaving a text box also puts back what it should show if the text was not usable.
     setTimeout(() => {
-      if (configDirty && !typing()) sync();
+      if (!typing()) sync();
     });
   });
+
+  // Remember folders the user opens or closes.
+  new MutationObserver((records) => {
+    for (const r of records) {
+      const folder = r.target as HTMLElement;
+      const title = folder.querySelector(':scope > .dialkit-folder-header .dialkit-folder-title')?.textContent?.trim();
+      if (title && folder.dataset.open) folderOpen.set(title, folder.dataset.open === 'true');
+    }
+  }).observe(root.element, { subtree: true, attributes: true, attributeFilter: ['data-open'] });
 
   kit.subscribe((values) => {
     if (applying) return;
@@ -252,6 +326,24 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
 
     for (const [path, key] of Object.entries(BINDINGS)) {
       if (path in now && now[path] !== settings[key]) set(key, now[path] as never);
+    }
+
+    // Typing a width or height switches to a custom size, keeping the other side.
+    // (When the size menu changed instead, the boxes still show the old size: leave them.)
+    for (const [path, side] of changed.includes('outputSize') ? [] : ([[WIDTH_PATH, 'width'], [HEIGHT_PATH, 'height']] as const)) {
+      const text = now[path];
+      const shown = shownSize();
+      if (typeof text !== 'string' || text === String(shown?.[side] ?? '')) continue;
+      const v = /^\s*\d+\s*$/.test(text) ? Number(text) : NaN;
+      if (!(v >= OUTPUT_MIN && v <= OUTPUT_MAX)) {
+        h.notice(`${side === 'width' ? 'Width' : 'Height'} must be a whole number of pixels from ${OUTPUT_MIN} to ${OUTPUT_MAX}.`);
+        continue;
+      }
+      h.notice(null);
+      const other = side === 'width' ? 'height' : 'width';
+      set(side === 'width' ? 'outputWidth' : 'outputHeight', v);
+      set(other === 'width' ? 'outputWidth' : 'outputHeight', shown?.[other] ?? settings[other === 'width' ? 'outputWidth' : 'outputHeight']);
+      set('outputSize', 'custom');
     }
 
     // Editing the colours of a preset or of the adaptive palette starts a custom palette from them.
@@ -290,6 +382,10 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     },
     setBatchRunning(running) {
       batchRunning = running;
+      sync();
+    },
+    setSourceSize(size) {
+      sourceSize = size;
       sync();
     },
     get element() {

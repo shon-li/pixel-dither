@@ -46,6 +46,21 @@ body {
   display: none !important;
 }
 
+/* ---------- Control panel (DialKit) ---------- */
+
+/* No saved versions: hide DialKit's versions and copy row under the title. */
+.dialkit-root .dialkit-panel-toolbar {
+  display: none !important;
+}
+
+/* DialKit pins the title to the top of the panel; here it scrolls away with the controls. */
+.dialkit-root .dialkit-panel-inner:not([data-collapsed='true']) > .dialkit-folder-root > .dialkit-panel-header {
+  position: static;
+}
+.dialkit-root .dialkit-panel-inner:not([data-collapsed='true']) > .dialkit-folder-root > .dialkit-panel-header::before {
+  content: none;
+}
+
 /* ---------- Messages ---------- */
 
 /* Status and hints sit in the bottom-left corner over the picture. The control panel
@@ -80,7 +95,10 @@ body {
 .note:empty {
   display: none;
 }
-.note.warn {
+.note span {
+  display: block;
+}
+.note .warn {
   color: #f08c5a;
 }
 .hud progress {

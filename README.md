@@ -19,6 +19,7 @@ Everything runs in your browser. Images are never uploaded anywhere.
   - Your own hex colours, or a palette file (`.gpl`, `.hex`, Paint.NET `.txt`)
   - 18 built-in presets: retro hardware (CGA, EGA, VGA, Commodore 64, ZX Spectrum, green LCD), pixel-art palettes, monochrome and print styles
   - An **adaptive** palette of 2–64 colours picked from the image itself
+- **Wallpapers:** pick an output size (4K, 5K, 1440p, MacBook and iPhone screens, this screen, or any width × height) and get a pixel-perfect PNG of exactly that size. The picture is scaled to fill the screen and centred, and the app tells you which block sizes divide the screen exactly.
 - **Adjustments:** brightness, contrast, gamma and saturation.
 - **Compare** the result with the original using a draggable split view.
 - **Export** a full-size PNG, or **batch** process several images into one zip.
@@ -58,7 +59,7 @@ The result is in `dist/`. Every push to `main` is tested, built and published to
 decode → shrink ÷N → adjust → dither → enlarge ×N → PNG
 ```
 
-1. **Shrink.** Each N×N block becomes one pixel, averaged in linear light so bright details don't turn muddy.
+1. **Shrink.** Each N×N block becomes one pixel, averaged in linear light so bright details don't turn muddy. With a fixed output size, the picture is first scaled to cover it and centred; if N doesn't divide the size, the extra is trimmed evenly from opposite edges.
 2. **Adjust.** Brightness, contrast and gamma work on sRGB values. Saturation scales chroma in [OKLab](https://bottosson.github.io/posts/oklab/), so lightness stays the same and boosted colours keep their hue when they hit the edge of the gamut.
 3. **Dither.**
    - Level palettes (gray or RGB levels) are dithered per channel.
