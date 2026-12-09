@@ -192,7 +192,7 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     dither.linearLight = s.linearLight;
 
     const palette: DialConfig = {
-      _collapsed: collapsed('Palette', true),
+      _collapsed: collapsed('Palette', false),
       colours: select(s.palette, [
         { value: 'bw', label: 'Black & white' },
         { value: 'gray', label: 'Grayscale levels' },
