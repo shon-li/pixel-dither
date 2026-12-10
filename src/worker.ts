@@ -2,6 +2,7 @@
 import { zipSync } from 'fflate';
 import type { RgbaImage } from './core/image.ts';
 import { PipelineCache, runPipeline, type DitherParams } from './core/pipeline.ts';
+import { decodeHeif, isHeif } from './heic.ts';
 import type { FromWorker, ToWorker } from './protocol.ts';
 
 const cache = new PipelineCache();
@@ -17,7 +18,14 @@ async function encodePng(img: RgbaImage): Promise<Blob> {
 }
 
 async function decode(file: File): Promise<RgbaImage> {
-  const bmp = await createImageBitmap(file);
+  let bmp: ImageBitmap;
+  try {
+    bmp = await createImageBitmap(file);
+  } catch (err) {
+    // Browsers other than Safari can't decode HEIC themselves.
+    if (await isHeif(file)) return decodeHeif(file);
+    throw err;
+  }
   try {
     const canvas = new OffscreenCanvas(bmp.width, bmp.height);
     const ctx = canvas.getContext('2d');

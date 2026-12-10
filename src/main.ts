@@ -19,6 +19,7 @@ import {
   toParams,
   type Settings,
 } from './ui/settings.ts';
+import { decodeHeif, isHeif, isImageFile } from './heic.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -508,13 +509,26 @@ function loadImageData(img: ImageData, name: string): void {
 }
 
 async function loadBlob(blob: Blob, name: string): Promise<void> {
+  let bmp: ImageBitmap;
   try {
-    const bmp = await createImageBitmap(blob);
-    const canvas = new OffscreenCanvas(bmp.width, bmp.height);
-    const ctx = canvas.getContext('2d')!;
-    ctx.drawImage(bmp, 0, 0);
-    bmp.close();
-    loadImageData(ctx.getImageData(0, 0, canvas.width, canvas.height), name);
+    bmp = await createImageBitmap(blob);
+  } catch {
+    // Browsers other than Safari can't decode HEIC themselves.
+    if (await isHeif(blob).catch(() => false)) return loadHeif(blob, name);
+    statusEl.textContent = `Couldn't read “${name}” as an image.`;
+    return;
+  }
+  const canvas = new OffscreenCanvas(bmp.width, bmp.height);
+  const ctx = canvas.getContext('2d')!;
+  ctx.drawImage(bmp, 0, 0);
+  bmp.close();
+  loadImageData(ctx.getImageData(0, 0, canvas.width, canvas.height), name);
+}
+
+async function loadHeif(blob: Blob, name: string): Promise<void> {
+  statusEl.textContent = `Decoding HEIC “${name}”…`;
+  try {
+    loadImageData(await decodeHeif(blob), name);
   } catch {
     statusEl.textContent = `Couldn't read “${name}” as an image.`;
   }
@@ -568,7 +582,7 @@ window.addEventListener('drop', (e) => {
   e.preventDefault();
   dragDepth = 0;
   stage.classList.remove('dragging');
-  const f = Array.from(e.dataTransfer?.files ?? []).find((file) => file.type.startsWith('image/'));
+  const f = Array.from(e.dataTransfer?.files ?? []).find(isImageFile);
   if (f) void loadBlob(f, f.name);
 });
 
@@ -623,7 +637,7 @@ function startBatch(files: File[]): void {
 }
 
 batchFiles.addEventListener('change', () => {
-  const files = Array.from(batchFiles.files ?? []).filter((f) => f.type.startsWith('image/'));
+  const files = Array.from(batchFiles.files ?? []).filter(isImageFile);
   batchFiles.value = '';
   startBatch(files);
 });

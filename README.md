@@ -22,6 +22,7 @@ Everything runs in your browser. Images are never uploaded anywhere.
 - **Wallpapers:** pick an output size (4K, 5K, 1440p, MacBook and iPhone screens, this screen, or any width × height) and get a pixel-perfect PNG of exactly that size. **Fill** covers the screen; **Fit** shows the whole picture, with bars in the palette's darkest or lightest colour. Scale the picture up, drag it (or use the arrow keys) to choose where it sits, and pick an **Exact Fit** pixel size so whole blocks fill the screen with nothing trimmed. View it at 1× to see it one screen pixel per pixel.
 - **Adjustments:** brightness, contrast, gamma and saturation.
 - **Compare** the result with the original using a draggable split view.
+- **Opens** PNG, JPEG, WebP, GIF, AVIF and **HEIC/HEIF** (iPhone photos) in any modern browser.
 - **Export** a full-size PNG, or **batch** process several images into one zip.
 
 ## Getting started
@@ -85,6 +86,7 @@ src/
     dither/        error diffusion, kernels, threshold maps, Bayer, blue noise
   worker.ts        runs the pipeline off the main thread, PNG export, batch zip
   main.ts          page controls
+  heic.ts          HEIC/HEIF decoding for browsers that can't (loads libheif on demand)
   ui/              control panel (DialKit), settings and the sample picture
 tests/             Vitest tests for the core
 scripts/           blue-noise texture generator
@@ -93,6 +95,7 @@ scripts/           blue-noise texture generator
 ## Credits
 
 - Controls: [DialKit](https://www.dialkit.dev) (MIT).
+- HEIC decoding: [libheif](https://github.com/strukturag/libheif) via [libheif-js](https://github.com/catdad-experiments/libheif-js) (LGPL-3.0), shipped unmodified as a separate file that loads only when a HEIC needs it.
 - Blue noise: R. Ulichney, *The void-and-cluster method for dither array generation* (1993).
 - Colour-palette ordered dithering: Thomas Knoll's pattern dithering algorithm.
 - OKLab colour space: Björn Ottosson.
