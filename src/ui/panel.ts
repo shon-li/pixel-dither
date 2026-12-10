@@ -326,6 +326,7 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
   // A rebuild redraws the whole panel, so it waits while a text box is being typed in,
   // and while a slider is being dragged (a drag would end when its slider is redrawn).
   let builtStructure = '';
+  const scroller = () => root.element.querySelector<HTMLElement>('.dialkit-panel-inner');
   const typing = () => {
     const a = document.activeElement;
     return a instanceof HTMLTextAreaElement && root.element.contains(a);
@@ -348,7 +349,17 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
       if (shape !== builtStructure) {
         if (!typing() && !pressed) {
           builtStructure = shape;
+          // The rebuild swaps in a new scrolling box, which would start at the top.
+          const top = scroller()?.scrollTop ?? 0;
           kit.updateConfig(config);
+          if (top) {
+            const restore = () => {
+              const el = scroller();
+              if (el && el.scrollTop !== top) el.scrollTop = top;
+            };
+            restore();
+            requestAnimationFrame(restore); // in case it's drawn a frame later
+          }
         }
       }
       // updateConfig keeps the panel's previous values, so set ours explicitly.
