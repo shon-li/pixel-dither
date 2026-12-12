@@ -194,11 +194,11 @@ export function createPanel(settings: Settings, h: PanelHandlers): Panel {
     const palette: DialConfig = {
       _collapsed: collapsed('Palette', false),
       colours: select(s.palette, [
+        { value: 'rgb', label: 'RGB levels' },
+        { value: 'adaptive', label: 'From the image' },
         { value: 'bw', label: 'Black & white' },
         { value: 'gray', label: 'Grayscale levels' },
-        { value: 'rgb', label: 'RGB levels' },
         { value: 'custom', label: 'Custom colours' },
-        { value: 'adaptive', label: 'From the image' },
         ...PRESETS.map((p) => ({ value: PRESET_PREFIX + p.id, label: `${p.name} · ${parseHexPalette(p.colors).colors.length}` })),
       ]),
     };

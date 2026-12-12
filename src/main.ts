@@ -70,10 +70,7 @@ const panel = createPanel(settings, {
       case 'copyToCustom':
         return copyAdaptive();
       case 'resetAdjustments':
-        settings.brightness = DEFAULT_SETTINGS.brightness;
-        settings.contrast = DEFAULT_SETTINGS.contrast;
-        settings.gamma = DEFAULT_SETTINGS.gamma;
-        settings.saturation = DEFAULT_SETTINGS.saturation;
+        resetAdjustments();
         panel.sync();
         return onSettingsChanged();
       case 'download':
@@ -100,6 +97,14 @@ const panel = createPanel(settings, {
 });
 
 const VIEW_ONLY = new Set<keyof Settings>(['zoom', 'compare']);
+
+/** Put brightness, contrast, gamma and saturation back to their defaults. */
+function resetAdjustments(): void {
+  settings.brightness = DEFAULT_SETTINGS.brightness;
+  settings.contrast = DEFAULT_SETTINGS.contrast;
+  settings.gamma = DEFAULT_SETTINGS.gamma;
+  settings.saturation = DEFAULT_SETTINGS.saturation;
+}
 
 /** Keep the levels setting within what the current palette allows. */
 function clampLevels(): void {
@@ -494,6 +499,8 @@ function loadImageData(img: ImageData, name: string): void {
   // Where the last picture was dragged to means nothing for a new one: start centred.
   settings.outputAlignX = DEFAULT_SETTINGS.outputAlignX;
   settings.outputAlignY = DEFAULT_SETTINGS.outputAlignY;
+  // Adjustments tuned for the last picture rarely suit a new one.
+  resetAdjustments();
   saveSettings(settings);
   panel.setSourceSize({ width: img.width, height: img.height });
   updateNote();
